@@ -3,7 +3,7 @@
 
 import { app } from './ctx.js';
 import { h, fmtRS, fmtN, fmtQ, lerExpr, campoMoeda, toast, icone } from './ui.js';
-import { lerNumero } from './modelo.js';
+import { lerNumero, nomeMes } from './modelo.js';
 import { fmtDieta } from './dieta.js';
 
 export const telaLarga = () => matchMedia('(min-width: 900px)').matches;
@@ -14,8 +14,8 @@ export function montarGrade(grupos, { aoMudar, editar, abrirTudo = false }) {
   const mercs = app.loja.mercados();
   const cab = h('thead', null,
     h('tr', null, h('th', { rowspan: 2, class: 'g-prod' }, 'Produto'), h('th', { rowspan: 2 }, 'Qtd.'),
-      mercs.map((m) => h('th', { colspan: 2, class: 'g-merc' }, m.nome)),
-      h('th', { rowspan: 2 }, 'Menor preço'), h('th', { rowspan: 2 }, 'Mais barato'), h('th', { rowspan: 2 }, 'Total')),
+      h('th', { rowspan: 2 }, 'Menor preço'), h('th', { rowspan: 2 }, 'Mais barato'), h('th', { rowspan: 2 }, 'Total'),
+      mercs.map((m) => h('th', { colspan: 2, class: 'g-merc' }, m.nome))),
     h('tr', null, mercs.map(() => [h('th', { class: 'g-sub' }, 'Preço'), h('th', { class: 'g-sub' }, 'Marca/tam.')])));
   const corpo = h('tbody');
   const recolhidas = new Set(app.prefs.recolhidas || []);
@@ -52,17 +52,28 @@ function linha(p, mercs, aoMudar, editar) {
     onblur: (e) => { e.target.value = fmtQ(loja.produto(mes, p.id)?.qtd); },
   });
   tr._qtd = qtd;
+  // o resultado vem antes dos mercados: aparece sem rolar a planilha para o lado
+  tr._menor = h('td', { class: 'num g-menor' });
+  tr._onde = h('td', { class: 'g-onde' });
+  tr._tot = h('td', { class: 'num g-tot' });
   tr._cel = new Map();
   const dq = loja.dietaQtd(mes, p.id);
-  const tds = [h('td', { class: 'g-prod' }, h('button', { class: 'g-nome', title: 'Editar produto', onclick: () => editar(p.id) }, p.nome, dq ? h('small', { class: 'g-dieta' }, ` dieta: ${fmtDieta(dq.qtd, dq.unid)}`) : null)), h('td', null, qtd)];
+  const tds = [h('td', { class: 'g-prod' }, h('button', { class: 'g-nome', title: 'Editar produto', onclick: () => editar(p.id) }, p.nome, dq ? h('small', { class: 'g-dieta' }, ` dieta: ${fmtDieta(dq.qtd, dq.unid)}`) : null)), h('td', null, qtd), tr._menor, tr._onde, tr._tot];
   for (const m of mercs) {
+    const ant = loja.ultimoPreco(mes, p.id, m.id);
     const preco = h('input', {
       class: 'g-in g-preco num', inputmode: 'decimal', dataset: { col: `p:${m.id}` }, 'aria-label': `Preço de ${p.nome} no ${m.nome}`,
-      onfocus: (e) => e.target.select(), onkeydown: descer,
+      placeholder: ant ? fmtN(ant.preco) : null, title: ant ? `${nomeMes(ant.mes, true)}: ${fmtRS(ant.preco)}. Tecle = para repetir.` : null,
+      onfocus: (e) => e.target.select(),
+      onkeydown: (e) => {
+        if (e.key === '=' && !e.target.value) { e.preventDefault(); loja.repetirPreco(mes, p.id, m.id); mudou(); e.target.value = fmtN(loja.preco(mes, p.id, m.id)?.preco); return; }
+        descer(e);
+      },
       oninput: (e) => { const v = lerExpr(e.target.value); if (v === undefined) return; loja.setPreco(mes, p.id, m.id, v); mudou(); },
       onblur: (e) => {
         if (lerExpr(e.target.value) === undefined) toast(`Não entendi o preço “${e.target.value}”. Ficou o anterior.`);
         e.target.value = fmtN(loja.preco(mes, p.id, m.id)?.preco);
+        setTimeout(() => pintarLinha(tr));
       },
     });
     campoMoeda(preco, () => app.prefs.moeda !== false);
@@ -74,10 +85,7 @@ function linha(p, mercs, aoMudar, editar) {
     tr._cel.set(m.id, cel);
     tds.push(cel.td, h('td', { class: 'g-m' }, marca));
   }
-  tr._menor = h('td', { class: 'num g-menor' });
-  tr._onde = h('td', { class: 'g-onde' });
-  tr._tot = h('td', { class: 'num g-tot' });
-  tr.append(...tds, tr._menor, tr._onde, tr._tot);
+  tr.append(...tds);
   pintarLinha(tr);
   return tr;
 }
@@ -99,9 +107,13 @@ export function pintarLinha(tr) {
     if (ativo !== cel.marca) { cel.marca.value = l.marca; cel.marca.classList.toggle('auto', l.auto); }
     cel.td.classList.toggle('menor', c.baratos.has(l.mid));
     cel.td.classList.toggle('fora-marca', !l.aceita);
-    cel.td.title = l.aceita ? '' : 'Marca que vocês não compram (não entra no menor preço)';
+    const x = ativo === cel.preco ? null : loja.precoEstranho(mes, pid, l.mid);
+    cel.td.classList.toggle('estranho', !!x);
+    cel.td.title = x ? `Confira: ${x.base === 'outros' ? 'nos outros mercados sai por volta de' : 'no último mês era'} ${fmtRS(x.ref)}` : l.aceita ? '' : 'Marca que vocês não compram (não entra no menor preço)';
   }
-  tr._menor.textContent = c.menor !== null ? fmtN(c.menor) : '';
-  tr._onde.textContent = c.menor !== null ? `${c.nomeMercMenor}${c.baratos.size > 1 ? ` (+${c.baratos.size - 1})` : ''}` : '';
-  tr._tot.textContent = c.totalMenor !== null ? fmtRS(c.totalMenor) : '';
+  const e = c.menor === null ? loja.calcProduto(mes, pid, undefined, { estimar: true }) : c; // sem preço no mês: o último, em cinza
+  tr.classList.toggle('g-est', !!e.estimado);
+  tr._menor.textContent = e.menor !== null ? fmtN(e.menor) : '';
+  tr._onde.textContent = e.menor === null ? '' : e.estimado ? `${e.nomeMercMenor}, ${nomeMes(e.estimado, true)}` : `${c.nomeMercMenor}${c.baratos.size > 1 ? ` (+${c.baratos.size - 1})` : ''}`;
+  tr._tot.textContent = e.totalMenor !== null ? fmtRS(e.totalMenor) : '';
 }

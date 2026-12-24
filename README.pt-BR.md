@@ -20,10 +20,10 @@ cada item sai mais barato e a melhor rota de mercados, vira lista de compra na h
 para conferir o que foi cobrado de verdade.**
 
 Foi feita para quem faz as compras da família e é usada todo mês desde outubro de 2026, no lugar de uma planilha com uma
-aba por mês. Dezoito versões depois, ela também dá preço à dieta da família para o app de alimentação (Mesa) e entrega as ideias da
+aba por mês. Vinte e duas versões depois, ela também dá preço à dieta da família para o app de alimentação (Mesa) e entrega as ideias da
 família direto ao Claude, por um conector próprio.
 
-**Em números:** 18 versões · uso mensal desde out/2026 · 5 mercados × 147 produtos · 0 dependências · funciona 100% offline
+**Em números:** 22 versões · uso mensal desde out/2026 · 5 mercados × 147 produtos · 0 dependências · funciona 100% offline
 
 > A demonstração ao vivo abre com a lista pronta de 147 produtos e três meses de **preços fictícios** em cinco mercados,
 > gerados no seu navegador. Funciona offline; nada sai do seu navegador.
@@ -41,7 +41,9 @@ família direto ao Claude, por um conector próprio.
 - **Compra** — lista por mercado, rota sugerida, valor do mês, preço da gôndola com alerta quando passa 10% do previsto e está
   mais barato em outro mercado, compartilhada entre os celulares.
 - **Depois de pagar** — a NFC-e ligada aos produtos, códigos da loja aprendidos, cobrança a mais e item faltando apontados.
-- **Histórico** — economia no mês e no ano, a inflação do carrinho da família e os produtos que mais mudaram de preço.
+- **Histórico** — o gasto de verdade por mercado e categoria, a comparação com comprar tudo num mercado só, a inflação do carrinho da família e os produtos que mais mudaram de preço.
+- **Mês novo** — começa com um toque a partir da última compra, com o preço do mês passado como estimativa até alguém confirmar; preço que parece digitado errado é avisado.
+- **Preços da internet** — o Claude manda os preços que achou nos sites; só valem depois que a família confirma.
 - **Planilha** — importa e exporta o formato Excel original da família; no computador, a tela de preços vira uma grade.
 
 ## Como funciona
@@ -93,7 +95,7 @@ Detalhes em [SECURITY.md](SECURITY.md).
 - **Leitor de nota** testado contra uma NFC-e real (anonimizada), com códigos, quantidades, descontos e o mercado da loja.
 - **Aprende sem IA** — o vínculo produto/nota e a sugestão de categoria aprendem com o que a família faz, com regras que
   nunca chutam quando há empate.
-- **47 testes do modelo e do conector** e um ponta a ponta com Playwright do app inteiro: dois celulares, offline, notas, planilha e a
+- **82 testes do modelo, do conector e do servidor** e um ponta a ponta com Playwright do app inteiro: dois celulares, offline, notas, planilha e a
   integração com o app de alimentação com os dois Workers rodando localmente.
 
 ## Tecnologias

@@ -2,14 +2,17 @@
 
 import { app } from './ctx.js';
 import { h, fmtRS, fmtN, fmtQ, lerExpr, folha, perguntar, toast, vibrar, campoMoeda, icone, precoEtq } from './ui.js';
-import { norm, lerNumero, nomeMes, porUnidade, variacaoPreco, mesDe, nomeDaMarca } from './modelo.js';
+import { norm, lerNumero, nomeMes, mesDeData, porUnidade, variacaoPreco, mesDe, nomeDaMarca } from './modelo.js';
 import { marcasComuns } from './marcas.js';
+import { bannerOnline } from './online.js';
+import { fraseUmSo } from './fechamento.js';
 import { montarGrade, pintarLinha, telaLarga } from './grade.js';
 import { fmtDieta } from './dieta.js';
 
-const filtros = { busca: '', falta: false, cat: null, merc: null, comprar: false };
+// comprar: null = automático (a lista primeiro, quando ela já tem pelo menos 5 itens)
+const filtros = { busca: '', falta: false, cat: null, merc: null, comprar: null };
 const abertos = new Set();
-let elLista = null, elFiltros = null, elProg = null, mesAnterior = null;
+let elLista = null, elFiltros = null, elProg = null;
 
 // No computador a aba Preços abre como planilha (dá para voltar aos cartões)
 export const vistaGrade = () => telaLarga() && app.prefs.vista !== 'cartoes';
@@ -45,18 +48,20 @@ export function botaoMes() {
     app.loja.nomeLista(app.mes), h('span', { class: 'seta' }, icone('chevD')));
 }
 
+const soLista = () => filtros.comprar ?? app.loja.produtos(app.mes).filter((p) => p.qtd).length >= 5;
+
 function pintarFiltros() {
   const { loja } = app;
   const cat = loja.categorias().find((c) => c.id === filtros.cat);
   const merc = loja.mercados().find((m) => m.id === filtros.merc);
   const chip = (ic, rotulo, ativo, fn) => h('button', { class: 'chip', 'aria-pressed': String(!!ativo), onclick: fn }, icone(ic), rotulo);
-  elFiltros.replaceChildren(
+  elFiltros.replaceChildren(...[
+    chip('cart', 'Só a lista', soLista(), () => { filtros.comprar = !soLista(); atualizar(); }),
     chip('store', merc ? h('span', { class: 'chip-tx' }, merc.nome, icone('x')) : 'Mercado', merc, () => (merc ? (filtros.merc = null, atualizar()) : escolherMercado())),
     chip('search', 'Falta pesquisar', filtros.falta, () => { filtros.falta = !filtros.falta; atualizar(); }),
     chip('folder', cat ? h('span', { class: 'chip-tx' }, cat.nome, icone('x')) : 'Categoria', cat, () => (cat ? (filtros.cat = null, atualizar()) : escolherCategoria())),
-    chip('cart', 'Vou comprar', filtros.comprar, () => { filtros.comprar = !filtros.comprar; atualizar(); }),
     telaLarga() ? chip('sheet', vistaGrade() ? 'Planilha' : 'Ver como planilha', vistaGrade(), () => { app.prefs.vista = vistaGrade() ? 'cartoes' : 'grade'; app.salvarPrefs(); app.render(); }) : null,
-  );
+  ].filter(Boolean));
   function atualizar() { pintarFiltros(); pintarLista(); scrollTo(0, 0); }
   function escolherCategoria() {
     const f = folha([h('h2', null, 'Mostrar só uma categoria'), h('div', { class: 'opcoes' },
@@ -71,11 +76,11 @@ function pintarFiltros() {
   }
 }
 
-function passa(p, c) {
+function passa(p, c, naLista) {
   if (filtros.busca && !norm(p.nome).includes(norm(filtros.busca)) &&
     !c.linhas.some((l) => l.marca && norm(l.marca).includes(norm(filtros.busca)))) return false;
   if (filtros.cat && p.cat !== filtros.cat) return false;
-  if (filtros.comprar && !p.qtd) return false;
+  if (naLista && !p.qtd && !filtros.busca) return false; // a busca procura em todos os produtos
   if (filtros.falta) {
     if (filtros.merc) { if (c.linhas.find((l) => l.mid === filtros.merc)?.preco !== null) return false; }
     else if (c.faltam === 0) return false;
@@ -86,8 +91,6 @@ function passa(p, c) {
 export function pintarLista() {
   if (!elLista) return;
   const { loja, mes } = app;
-  const meses = loja.meses();
-  mesAnterior = meses.filter((m) => m < mesDe(mes)).pop() || null;
   const mercs = loja.mercados();
   const todos = loja.produtos(mes);
   const cats = loja.categorias();
@@ -95,14 +98,15 @@ export function pintarLista() {
   const grupos = cats.map((c) => ({ c, lista: todos.filter((p) => p.cat === c.id) }));
   const orfaos = todos.filter((p) => !idsCat.has(p.cat));
   if (orfaos.length) grupos.push({ c: { id: '_', nome: 'Sem categoria' }, lista: orfaos });
-  const filtrando = filtros.busca || filtros.falta || filtros.cat || filtros.comprar;
+  const filtrando = filtros.busca || filtros.falta || filtros.cat;
+  const naLista = soLista();
   const recolhidas = new Set(app.prefs.recolhidas || []);
   const frag = [];
   const grade = vistaGrade() ? [] : null;
   let mostrados = 0;
   for (const { c, lista } of grupos) {
-    const visiveis = loja.ordenar(lista.filter((p) => passa(p, loja.calcProduto(mes, p.id, mercs))), mes);
-    if (!visiveis.length && (filtrando || !lista.length)) continue;
+    const visiveis = loja.ordenar(lista.filter((p) => passa(p, loja.calcProduto(mes, p.id, mercs), naLista)), mes);
+    if (!visiveis.length && (filtrando || naLista || !lista.length)) continue;
     mostrados += visiveis.length;
     if (grade) { if (visiveis.length) grade.push({ c, lista: visiveis }); continue; }
     const recolhida = recolhidas.has(c.id) && !filtros.busca;
@@ -135,27 +139,35 @@ export function pintarLista() {
       termo ? h('button', { class: 'btn prim', onclick: () => novoProduto({ nome: termo }) }, icone('plus'), `Incluir “${termo}”`) :
         !todos.length ? h('button', { class: 'btn prim', onclick: () => novoProduto() }, icone('plus'), 'Incluir produto') : null));
   }
-  const banner = bannerRepetir(todos);
+  const outros = todos.filter((p) => !p.qtd).length;
+  if (naLista && outros && !filtros.busca) {
+    frag.push(h('button', { class: 'btn bloco ver-outros', onclick: () => { filtros.comprar = false; pintarFiltros(); pintarLista(); } }, icone('chevD'), `Ver os outros ${outros} produtos`));
+  }
+  const banner = bannerMesNovo() || bannerRepetir(todos);
   const etq = !grade && !filtrando ? etiquetaDoMes() : null;
-  elLista.replaceChildren(...(etq ? [etq] : []), ...(banner ? [banner] : []), ...frag);
+  elLista.replaceChildren(...[banner, bannerOnline(), etq].filter(Boolean), ...frag);
   pintarProgresso();
 }
 
-// Resumo do mês no topo: a etiqueta grande com o total da rota, o valor do mês, a sobra, a economia e os avisos
+// Resumo do mês no topo: a etiqueta grande com o total da rota, o valor do mês, a sobra, a comparação com um mercado só e os avisos
 function etiquetaDoMes() {
   const { loja, mes } = app;
   const o = loja.orcamento(mes);
   if (!o.itens) return null;
   const a = loja.alertas(mes);
-  const eco = loja.economia(mes);
+  const umSo = fraseUmSo(loja.umMercadoSo([mes]));
   const pct = o.valor ? Math.min(100, (o.planejado / o.valor) * 100) : 0;
   const tags = [];
   if (a.subiu.length) tags.push(h('button', { class: 'tagp amb', onclick: () => { rolarParaProduto(a.subiu[0].p.id); } },
     `${a.subiu[0].p.nome} subiu ${Math.round(a.subiu[0].pct)}%${a.subiu.length > 1 ? ` (+${a.subiu.length - 1})` : ''}`));
+  if (a.estranhos.length) tags.push(h('button', { class: 'tagp amb', onclick: () => { rolarParaProduto(a.estranhos[0].p.id); document.querySelector('.lm .estranho:not([hidden])')?.parentElement.scrollIntoView({ block: 'center' }); } },
+    `Confira o preço: ${a.estranhos[0].p.nome} ${fmtRS(a.estranhos[0].preco)}${a.estranhos.length > 1 ? ` (+${a.estranhos.length - 1})` : ''}`));
   if (a.semPreco) tags.push(h('button', { class: 'tagp', onclick: () => { filtros.falta = true; filtros.comprar = true; pintarFiltros(); pintarLista(); scrollTo(0, 0); } },
     `${a.semPreco} ${a.semPreco === 1 ? 'item sem preço' : 'itens sem preço'}`));
+  if (o.estimados) tags.push(h('button', { class: 'tagp', onclick: () => { filtros.falta = true; filtros.comprar = true; pintarFiltros(); pintarLista(); scrollTo(0, 0); } },
+    `${o.estimados} ${o.estimados === 1 ? 'preço' : 'preços'} do mês passado para conferir`));
   if (a.rota) tags.push(h('button', { class: 'tagp', onclick: () => app.irAba('compra') },
-    `${a.rota.ids.length} ${a.rota.ids.length === 1 ? 'mercado basta' : 'mercados bastam'}${a.rota.extra > 0.005 ? ` (+${fmtRS(a.rota.extra)})` : ''}`));
+    `${a.rota.ids.length} ${a.rota.ids.length === 1 ? 'mercado basta' : 'mercados bastam'}${a.rota.faltam.length ? ` para ${o.itens - o.semPreco - a.rota.faltam.length} itens` : ''}${a.rota.extra > 0.005 ? ` (+${fmtRS(a.rota.extra)})` : ''}`));
   return h('section', { class: `etq-mes ${o.estado}`, 'aria-label': 'Resumo do mês' },
     h('div', { class: 'etq-mes-val' },
       h('button', { class: 'etq-mes-valor', onclick: () => app.abrirTotais?.(), 'aria-label': 'Ver os totais' }, precoEtq(o.planejado)),
@@ -164,32 +176,64 @@ function etiquetaDoMes() {
     h('div', { class: 'etq-mes-linha' },
       o.valor ? h('span', null, o.estado === 'passou' ? 'Passou ' : 'Sobram ', h('b', { class: 'num' }, fmtRS(Math.abs(o.sobra))), o.tipo === 'lista' ? ' do limite' : ' do valor do mês')
         : h('button', { class: 'etq-link', onclick: () => app.abrirValor() }, `${o.itens} itens · definir valor do mês`),
-      eco > 0.004 ? h('span', null, 'Economia ', h('b', { class: 'num verde' }, fmtRS(eco))) : null),
+      umSo),
     tags.length ? h('div', { class: 'tags' }, tags) : null);
 }
 
-// Mês sem nenhuma quantidade e mês anterior com quantidades: oferece repetir com um toque
+// O mês virou: oferece criar o mês de hoje já com as quantidades da última compra (ou ir para ele, se já existe)
 const repetirDispensado = new Set();
+function bannerMesNovo() {
+  const { loja, mes } = app;
+  const hoje = mesDeData();
+  if (mesDe(mes) >= hoje || repetirDispensado.has(`novo:${hoje}`) || app.prefs.semMesNovo === hoje) return null;
+  const nome = nomeMes(hoje).split(' ')[0];
+  const existe = loja.meses().includes(hoje);
+  const modelo = existe ? null : loja.mesParaComecar(hoje);
+  if (!existe && !modelo) return null;
+  const agoraNao = h('button', { class: 'btn fantasma', onclick: () => {
+    repetirDispensado.add(`novo:${hoje}`);
+    if (!existe) { app.prefs.semMesNovo = hoje; app.salvarPrefs(); }
+    pintarLista();
+  } }, 'Agora não');
+  if (existe) {
+    return h('div', { class: 'banner-repetir' }, h('b', null, `Esta lista é de ${nomeMes(mes)}. Já existe a de ${nome}.`),
+      h('div', { class: 'grade2' }, h('button', { class: 'btn prim', onclick: () => app.irMes(hoje) }, `Abrir ${nome}`), agoraNao));
+  }
+  return h('div', { class: 'banner-repetir' },
+    h('div', null, h('b', null, `Começar ${nome}?`),
+      h('small', null, modelo.itens ? `A lista nasce com os ${modelo.itens} itens de ${loja.nomeLista(modelo.de)} e os últimos preços como estimativa. Depois é só ajustar.` : 'Com os mesmos produtos e marcas do último mês.')),
+    h('div', { class: 'grade2' },
+      h('button', { class: 'btn prim', onclick: () => {
+        const antes = app.mes;
+        const desfazer = loja.comecarMes(hoje);
+        app.irMes(hoje);
+        app.render({ topo: true });
+        toast(`${nome} criado${modelo.itens ? ` com ${modelo.itens} itens` : ''}.`, { acao: { rotulo: 'Desfazer', fn: () => { desfazer(); app.irMes(antes); } } });
+      } }, `Criar ${nome}`), agoraNao));
+}
+
+// Mês sem nenhuma quantidade: oferece repetir as da última compra com um toque
 function bannerRepetir(todos) {
   const { loja, mes } = app;
   // só na lista nº 1: as listas extras nascem do jeito que a pessoa escolheu
-  if (!mesAnterior || mesDe(mes) !== mes || repetirDispensado.has(mes) || todos.some((p) => p.qtd)) return null;
-  const n = todos.filter((p) => loja.produto(mesAnterior, p.id)?.qtd).length;
+  if (mesDe(mes) !== mes || repetirDispensado.has(mes) || todos.some((p) => p.qtd)) return null;
+  const de = loja.modeloDoMes(mes)?.de;
+  const n = de ? todos.filter((p) => loja.produto(de, p.id)?.qtd).length : 0;
   if (!n) return null;
   return h('div', { class: 'banner-repetir' },
-    h('div', null, h('b', null, `Repetir as quantidades de ${nomeMes(mesAnterior)}?`),
+    h('div', null, h('b', null, `Repetir as quantidades de ${loja.nomeLista(de)}?`),
       h('small', null, `${n} ${n === 1 ? 'item tinha' : 'itens tinham'} quantidade lá. Depois é só ajustar.`)),
     h('div', { class: 'grade2' },
-      h('button', { class: 'btn prim', onclick: () => repetirQuantidades() }, 'Repetir'),
+      h('button', { class: 'btn prim', onclick: () => repetirQuantidades(de) }, 'Repetir'),
       h('button', { class: 'btn fantasma', onclick: () => { repetirDispensado.add(mes); pintarLista(); } }, 'Agora não')));
 }
 
-export function repetirQuantidades(de = mesAnterior) {
+export function repetirQuantidades(de = app.loja.modeloDoMes(app.mes)?.de) {
   const { loja, mes } = app;
   if (!de) return;
   const { n, desfazer } = loja.repetirQuantidades(mes, de);
   app.render();
-  toast(n ? `${n} quantidades copiadas de ${nomeMes(de)}.` : 'Nenhuma quantidade para copiar.', n ? { acao: { rotulo: 'Desfazer', fn: () => { desfazer(); app.render(); } } } : {});
+  toast(n ? `${n} quantidades copiadas de ${loja.nomeLista(de)}.` : 'Nenhuma quantidade para copiar.', n ? { acao: { rotulo: 'Desfazer', fn: () => { desfazer(); app.render(); } } } : {});
 }
 
 function pintarBanda(sec) {
@@ -200,7 +244,7 @@ function pintarBanda(sec) {
     const p = loja.produto(mes, pid);
     if (!p) continue;
     n++;
-    if (p.qtd) { comprar++; total += loja.calcProduto(mes, pid).totalMenor || 0; }
+    if (p.qtd) { comprar++; total += loja.calcProduto(mes, pid, undefined, { estimar: true }).totalMenor || 0; }
   }
   sec._info.replaceChildren(...(comprar ? [`${comprar} de ${n} p/ comprar`, h('br'), h('b', { class: 'num' }, fmtRS(total))] : [`${n} ${n === 1 ? 'item' : 'itens'}`]));
 }
@@ -302,12 +346,12 @@ function linhaMercado(card, m, listaMarcas) {
   const { loja, mes } = app;
   const pid = card._pid;
   const r = loja.preco(mes, pid, m.id) || {};
-  const ant = mesAnterior ? loja.preco(mesAnterior, pid, m.id)?.preco : null;
+  const ant = loja.ultimoPreco(mes, pid, m.id);
   const tot = h('small', { class: 'num' });
   const info = h('small', { class: 'num info-lm' });
   const preco = h('input', {
     class: 'campo preco', inputmode: 'decimal', enterkeyhint: 'next', value: fmtN(r.preco),
-    placeholder: typeof ant === 'number' ? `ant. ${fmtN(ant)}` : 'R$', 'aria-label': `Preço no ${m.nome}`,
+    placeholder: ant ? `ant. ${fmtN(ant.preco)}` : 'R$', 'aria-label': `Preço no ${m.nome}`,
     onfocus: (e) => e.target.select(),
     oninput: (e) => {
       const v = lerExpr(e.target.value);
@@ -322,6 +366,7 @@ function linhaMercado(card, m, listaMarcas) {
       if (lerExpr(e.target.value) === undefined) toast(`Não entendi o preço “${e.target.value}”. Ficou o anterior.`);
       e.target.style.borderColor = '';
       e.target.value = fmtN(loja.preco(mes, pid, m.id)?.preco);
+      setTimeout(() => pintar(card)); // sem o campo em edição, o aviso de preço estranho pode aparecer
     },
     onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); proximoCampo(e.target); } },
   });
@@ -342,7 +387,9 @@ function linhaMercado(card, m, listaMarcas) {
   const linha = h('div', { class: 'lm', dataset: { mid: m.id } },
     h('div', { class: 'mn' }, m.nome, tot, info), preco, marca, btnObs,
     r.obs ? h('div', { class: 'obs-linha' }, icone('nota'), r.obs) : null);
-  linha._tot = tot; linha._preco = preco; linha._marca = marca; linha._info = info; linha._antR = mesAnterior ? loja.preco(mesAnterior, pid, m.id) : null;
+  linha._aviso = h('div', { class: 'obs-linha estranho', hidden: true });
+  linha.append(linha._aviso);
+  linha._tot = tot; linha._preco = preco; linha._marca = marca; linha._info = info; linha._antR = ant;
   return linha;
 }
 
@@ -385,20 +432,23 @@ function pintar(card) {
   const dq = loja.dietaQtd(mes, pid);
   card._sub.textContent = [marcaPrinc, aceitas.length ? `só ${aceitas.join(', ')}` : '', dq ? `dieta: ${fmtDieta(dq.qtd, dq.unid)}` : '', p.obs].filter(Boolean).join(' · ');
   card._sub.hidden = !card._sub.textContent;
-  const lMenor = c.linhas.find((l) => l.mid === c.mercMenor);
+  // sem nenhum preço no mês: mostra o último, em cinza, até alguém pesquisar
+  const e = c.menor === null ? loja.calcProduto(mes, pid, undefined, { estimar: true }) : c;
+  const est = c.menor === null && e.menor !== null;
+  const lMenor = e.linhas.find((l) => l.mid === e.mercMenor);
   card._unid.textContent = lMenor?.porUnid != null ? `${fmtRS(lMenor.porUnid)}/${lMenor.tam.base}` : '';
   card._unid.hidden = !card._unid.textContent;
   const comparado = c.menor !== null && c.pesquisados >= 2;
   card.classList.toggle('menor-fita', comparado);
-  card._lado.className = `etq-lado${comparado ? ' menor' : ''}${c.menor === null ? ' sem' : ''}`;
-  card._lado.replaceChildren(precoEtq(c.menor),
-    h('small', null, c.menor === null ? 'toque para pesquisar' : `no ${c.nomeMercMenor}${c.baratos.size > 1 ? ` +${c.baratos.size - 1}` : ''}`));
+  card._lado.className = `etq-lado${comparado ? ' menor' : ''}${est ? ' est' : c.menor === null ? ' sem' : ''}`;
+  card._lado.replaceChildren(precoEtq(e.menor),
+    h('small', null, est ? `${nomeMes(e.estimado, true)} · ${e.nomeMercMenor}` : c.menor === null ? 'toque para pesquisar' : `no ${c.nomeMercMenor}${c.baratos.size > 1 ? ` +${c.baratos.size - 1}` : ''}`));
   // os outros mercados, pequenos, na base da etiqueta
   const outros = c.linhas.filter((l) => l.preco !== null && l.mid !== c.mercMenor);
   card._chips.hidden = !outros.length;
   card._chips.replaceChildren(...outros.map((l) => h('span', { class: `cp${c.baratos.has(l.mid) ? ' menor' : ''}${l.aceita ? '' : ' fora'}` },
     curto(l.nome), h('b', { class: 'num' }, fmtN(l.preco)))));
-  card._tot.replaceChildren(...(c.totalMenor !== null ? ['= ', h('b', null, fmtRS(c.totalMenor))] : []));
+  card._tot.replaceChildren(...(e.totalMenor !== null ? [est ? '≈ ' : '= ', h('b', null, fmtRS(e.totalMenor))] : []));
   card._resumo.replaceChildren();
   if (c.menor !== null) {
     card._resumo.className = 'resumo';
@@ -422,12 +472,29 @@ function pintar(card) {
     const partes = [];
     if (!l.aceita) partes.push(h('span', { class: 'marca-nao' }, 'marca não aceita'));
     if (l.porUnid !== null) partes.push(h('span', null, `${fmtRS(l.porUnid)}/${l.tam.base}`));
+    // sem preço neste mês: um toque confirma que continua o mesmo do último mês
+    if (l.preco === null && linha._antR && loja.ultimoPreco(mes, pid, l.mid)) {
+      partes.push(h('button', { class: 'mesmo-preco', onclick: () => {
+        vibrar();
+        const desfazer = loja.repetirPreco(mes, pid, l.mid);
+        depois(card);
+        toast(`${l.nome}: ${fmtRS(linha._antR.preco)} confirmado.`, { acao: { rotulo: 'Desfazer', fn: () => { desfazer(); depois(card); } } });
+      } }, icone('check'), `Mesmo preço: ${fmtN(linha._antR.preco)}`));
+    }
+    const dias = mesDe(mes) === mesDeData() ? loja.idadePreco(mes, pid, l.mid) : null;
+    if (dias >= 7) partes.push(h('span', null, `há ${dias} dias`));
     const pct = variacaoPreco(l, linha._antR);
     if (pct !== null && Math.abs(pct) >= 3) {
-      partes.push(h('span', { class: pct > 0 ? 'var-sobe' : 'var-desce', title: `mês anterior: ${fmtRS(linha._antR.preco)} (${linha._antR.marca || 'sem marca'})` },
+      partes.push(h('span', { class: pct > 0 ? 'var-sobe' : 'var-desce', title: `${nomeMes(linha._antR.mes, true)}: ${fmtRS(linha._antR.preco)} (${linha._antR.marca || 'sem marca'})` },
         icone(pct > 0 ? 'up' : 'down'), `${Math.round(Math.abs(pct))}%`));
     }
     linha._info.replaceChildren(...partes.flatMap((x, i) => (i ? [' ', x] : [x])));
+    const x = ativo === linha._preco ? null : loja.precoEstranho(mes, pid, l.mid);
+    linha._aviso.hidden = !x;
+    if (x) {
+      linha._aviso.replaceChildren(h('span', null, `Confira: ${x.base === 'outros' ? 'nos outros mercados sai por volta de' : `em ${nomeMes(linha._antR.mes, true)} era`} ${fmtRS(x.ref)}.`),
+        h('button', { class: 'btn pequeno', onclick: () => { loja.confirmarPreco(mes, pid, l.mid); depois(card); } }, icone('check'), 'Está certo'));
+    }
     if (ativo !== linha._preco && lerExpr(linha._preco.value) !== l.preco) linha._preco.value = fmtN(l.preco);
     if (ativo !== linha._marca) { linha._marca.value = l.marca; linha._marca.classList.toggle('auto', l.auto); }
   }
@@ -626,7 +693,13 @@ export function abrirMarcas(pid) {
 
 export function rolarParaProduto(pid) {
   abertos.add(pid);
-  const card = document.querySelector(`.card[data-pid="${pid}"]`);
+  const achar = () => document.querySelector(`.card[data-pid="${pid}"]`);
+  if (!achar()) { // categoria recolhida: abre
+    const cat = app.loja.produto(app.mes, pid)?.cat;
+    app.prefs.recolhidas = (app.prefs.recolhidas || []).filter((c) => c !== cat); app.salvarPrefs();
+    pintarLista();
+  }
+  const card = achar();
   if (card) { construir(card); card.scrollIntoView({ block: 'center' }); }
 }
 

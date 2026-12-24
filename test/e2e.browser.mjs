@@ -3,7 +3,7 @@
 // (Playwright: usa o instalado globalmente; ajuste PLAYWRIGHT se precisar.)
 import { execSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 
 const raizPw = process.env.PLAYWRIGHT || `${execSync('npm root -g').toString().trim()}/playwright/index.mjs`;
 const { chromium } = await import(raizPw);
@@ -377,6 +377,13 @@ assert.equal((await mcp('initialize', { protocolVersion: '2025-06-18' })).server
 const lidos = JSON.parse((await mcp('tools/call', { name: 'feedbacks', arguments: { todos: true } })).content[0].text);
 assert.deepEqual(lidos.map((f) => [f.id, f.texto]), [[fb.id, 'Ordenar o modo compra pelos corredores do mercado']]);
 assert.equal((await mcp('tools/call', { name: 'responder_feedback', arguments: { id: fb.id, status: 'andamento', resposta: 'Vem na próxima versão' } })).isError, false);
+// lista de compras (só leitura): os mesmos itens e o mesmo total de pendentes que o Modo compra do celular
+const compras = JSON.parse((await mcp('tools/call', { name: 'lista_de_compras', arguments: { todos: true, lista: await a.evaluate(() => __cesta.mes) } })).content[0].text);
+if (process.env.LISTA_MCP) writeFileSync(process.env.LISTA_MCP, JSON.stringify(compras, null, 1));
+const noCelular = await a.evaluate((id) => { const r = __cesta.loja.listaCompra(id); return { itens: r.itens, pendentes: r.itens - r.feitos }; }, compras.lista.id);
+assert.equal(compras.itens.length, noCelular.itens);
+assert.equal(compras.pendentes, noCelular.pendentes);
+assert.ok(compras.itens.length > 0 && compras.itens.every((i) => i.nome && i.quantidade && i.status));
 await a.evaluate(() => __cesta.sinc.sincronizar());
 await a.waitForFunction((id) => __cesta.loja.feedbacks().find((f) => f.id === id)?.status === 'andamento', fb.id, { timeout: 15000 });
 assert.equal((await fetch(urlMcp.replace(/.{4}$/, '0000'), { method: 'POST', body: '{}' })).status, 404);
@@ -676,6 +683,60 @@ await a.goBack();
 await a.waitForTimeout(300);
 assert.equal(await a.evaluate(() => __cesta.aba), 'precos');
 passo('voltar do celular leva para Preços');
+
+// Virou o mês: oferece criar com as quantidades da última compra; preço antigo em cinza e "mesmo preço"
+await a.context().clock.setFixedTime(new Date('2027-01-02T10:00:00-03:00'));
+await a.reload();
+await a.click('.banner-repetir button:has-text("Criar Janeiro")');
+await a.waitForFunction(() => __cesta.mes === '2027-01');
+const jan = await a.evaluate(() => ({ est: __cesta.loja.orcamento('2027-01').estimados, itens: __cesta.loja.orcamento('2027-01').itens, meses: __cesta.loja.meses() }));
+assert.ok(jan.itens > 0 && jan.est > 0, JSON.stringify(jan));
+// a lista primeiro: só o que vão comprar; os outros a um toque
+assert.equal(await a.locator('.card').count(), jan.itens);
+await a.click('.ver-outros');
+assert.ok(await a.locator('.card').count() > jan.itens, 'ver os outros produtos');
+await a.click('.filtros button:has-text("Só a lista")');
+await a.locator('.card:has(.etq-lado.est) .card-nome').first().click();
+await a.locator('.mesmo-preco').first().click();
+await a.waitForFunction((n) => __cesta.loja.orcamento('2027-01').estimados === n - 1, jan.est);
+await print(a, '08-mes-novo');
+passo(`mês novo com um toque: Janeiro com ${jan.itens} itens, ${jan.est} preços estimados, e “mesmo preço”`);
+
+// Fechar a compra: gasto real por mercado e categoria, e o preço que faltou anotar
+await a.click('#abas button:has-text("Compra")');
+await a.evaluate(() => { const l = __cesta.loja; for (const p of l.produtos('2027-01')) if (p.qtd) l.marcarCompra('2027-01', p.id, true); __cesta.render(); });
+await a.click('.fechar-compra');
+const antes = await a.evaluate(() => { const g = __cesta.loja.gasto(['2027-01']); return { falta: g.semPreco.length + g.estimados.length, itens: g.comprados }; });
+assert.equal(antes.itens, jan.itens);
+assert.equal(await a.locator('.anotar').count(), antes.falta);
+await a.locator('.anotar input').first().fill('12,34');
+await a.locator('.anotar .btn').first().click();
+await a.waitForFunction((n) => document.querySelectorAll('.anotar').length === n - 1, antes.falta);
+assert.ok(await a.locator('.gasto-barras').count() === 2);
+await print(a, '09-fechar-compra');
+await a.click('.folha button:has-text("Ver o Histórico")');
+await a.waitForSelector('.etq-mes:has-text("gasto em janeiro")');
+await a.click('#abas button:has-text("Preços")');
+passo('fechar a compra: gasto por mercado e categoria, preço que faltava anotado, e o gasto no Histórico');
+
+// Preços da internet: o Claude manda pelo conector, a família confere e confirma; e a cópia semanal do servidor aparece em Mais
+await a.waitForFunction(() => __cesta.sinc.s.pendentes.size === 0, null, { timeout: 15000 });
+const doClaude = await a.evaluate(() => __cesta.loja.produtos('2027-01').find((p) => p.qtd).nome);
+const envio = JSON.parse((await mcp('tools/call', { name: 'gravar_precos_online', arguments: { lista: '2027-01', itens: [{ produto: doClaude, loja: 'Loja Exemplo', preco: 1.23, marca: 'Ypê 5L', link: 'https://exemplo.com/x' }, { produto: 'Não existe', loja: 'X', preco: 1 }] } })).content[0].text);
+assert.deepEqual([envio.gravados, envio.recusados.length], [1, 1]);
+await a.evaluate(() => __cesta.sinc.sincronizar());
+await a.click('.banner-online button:has-text("Conferir")');
+await a.waitForSelector('.prop-online a[href="https://exemplo.com/x"]');
+await print(a, '10-online');
+await a.click('.folha button:has-text("Usar 1 marcado")');
+assert.equal(await a.evaluate((nome) => { const l = __cesta.loja; const p = l.produtos('2027-01').find((x) => x.nome === nome); return l.preco('2027-01', p.id, l.mercados().find((m) => m.nome === 'Online').id).preco; }, doClaude), 1.23);
+assert.equal(await a.locator('.banner-online').count(), 0);
+await a.click('#abas button:has-text("Mais")');
+await ajuste(a, 'Cópias');
+await a.waitForSelector('.copias-nuvem button:has-text("Restaurar")');
+await print(a, '11-copias');
+await a.click('#abas button:has-text("Preços")');
+passo('preços da internet: conferidos antes de valer; cópia semanal do servidor em Mais → Cópias');
 
 // Novidades: simula um celular que estava na 1.2.0 e reabre o app atualizado
 await a.evaluate(() => { const p = JSON.parse(localStorage.getItem('cesta.prefs')); p.versaoVista = '1.2.0'; localStorage.setItem('cesta.prefs', JSON.stringify(p)); });

@@ -21,10 +21,10 @@ export function prepararDemo(loja) {
     if (n) loja.criarMes(mes, { de: meses[n - 1], copiarQtd: true });
     for (const { p, i, v, salto } of base) {
       const fator = (1 + 0.012 * n) * (n === 2 ? salto : 1);
-      ms.forEach((m, j) => {
+      ms.forEach((m) => {
         if (rnd() < 0.18) return; // nem todo mercado tem o produto
         loja.setPreco(mes, p.id, m.id, Math.round(v * fator * (0.86 + rnd() * 0.3) * 100) / 100);
-        if (i % 3 === 0) loja.setMarca(mes, p.id, m.id, MARCAS[(i + j) % MARCAS.length]);
+        if (i % 3 === 0) loja.setMarca(mes, p.id, m.id, MARCAS[i % MARCAS.length]);
       });
       if (!n && i % 2 === 0) loja.setQtd(mes, p.id, 1 + Math.floor(rnd() * 3));
     }

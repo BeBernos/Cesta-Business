@@ -3,9 +3,10 @@
 import { app } from './ctx.js';
 import { h, fmtRS, fmtN, fmtQ, folha, confirmar, toast, vibrar, campoMoeda, icone, precoEtq } from './ui.js';
 import { botaoMes } from './lista.js';
-import { lerNumero, lerExpr, norm } from './modelo.js';
+import { lerNumero, lerExpr, norm, nomeMes } from './modelo.js';
 import { cartoes as cartoesOrcamento } from './orcamento.js';
 import { blocoNotas } from './notas.js';
+import { fecharCompra } from './fechamento.js';
 
 let telaLigada = null;
 let buscaCompra = '';
@@ -35,7 +36,7 @@ export function telaCompra(topo, tela) {
   const resumo = h('section', { class: 'resumo-compra' },
     h('div', { class: 'rot trilho' }, `${lc.grupos.some((g) => g.itens.some((i) => i.pago)) ? 'Gôndola + pesquisado' : 'Total estimado'} · ${loja.nomeLista(mes)}`),
     h('div', { class: 'val' }, precoEtq(lc.total),
-      o.estado !== 'sem' ? h('span', { class: `de-valor num ${o.estado}` }, o.estado === 'passou' ? `passou ${fmtRS(-o.sobra)}` : `de ${fmtRS(o.valor)}`) : null),
+      o.estado !== 'sem' ? h('span', { class: `de-valor num ${o.estado}` }, `de ${fmtRS(o.valor)}`) : null),
     h('div', { class: 'lin' }, h('div', { class: 'barra' }, h('i', { style: { width: `${pct}%` } })),
       h('span', { class: 'num' }, `${lc.feitos} de ${lc.itens} no carrinho`)),
     lc.itens ? h('div', { class: 'etq-base' }, linhaOrcado(lc), linhaValor(o)) : null);
@@ -60,7 +61,9 @@ export function telaCompra(topo, tela) {
     o.estado !== 'sem' ? cartoesOrcamento(mes, { compra: true }) : null);
   if (abrirOpcoes) opcoes.open = true;
   opcoes.addEventListener('toggle', () => { abrirOpcoes = opcoes.open; });
-  tela.append(resumo, opcoes);
+  const fechar = lc.feitos ? h('button', { class: 'btn prim bloco fechar-compra', onclick: fecharCompra }, icone('card'), 'Fechar a compra e ver o gasto') : null;
+  const quaseTudo = lc.feitos >= lc.itens * 0.8; // no fim da compra o botão sobe para o topo
+  tela.append(...[resumo, quaseTudo && fechar, opcoes].filter(Boolean));
 
   if (!lc.itens) {
     tela.append(h('div', { class: 'vazio-lista' }, h('div', { class: 'grande' }, icone('cart')),
@@ -99,14 +102,15 @@ export function telaCompra(topo, tela) {
   tela.append(busca, semAchar);
   for (const g of lc.grupos) {
     if (!g.itens.length) continue;
-    tela.append(grupo(g.mercado.id, `No ${g.mercado.nome}`, `${g.itens.length} ${g.itens.length === 1 ? 'item' : 'itens'} · ${g.feitos} no carrinho`, fmtRS(g.total), g.itens, esconder));
+    tela.append(grupo(g.mercado.id, `No ${g.mercado.nome}`, `${g.itens.length} ${g.itens.length === 1 ? 'item' : 'itens'} · ${g.foraDaRota ? 'já comprado, fora da rota' : `${g.feitos} no carrinho`}`, fmtRS(g.total), g.itens, esconder));
   }
   if (lc.semPreco.length) {
-    tela.append(grupo('_sem', 'Sem preço pesquisado', `${lc.semPreco.length} ${lc.semPreco.length === 1 ? 'item' : 'itens'} — compre onde achar melhor`, '', lc.semPreco, esconder));
+    tela.append(grupo('_sem', lc.semPreco.some((i) => i.soEm) ? 'Sem preço nesta rota' : 'Sem preço pesquisado', `${lc.semPreco.length} ${lc.semPreco.length === 1 ? 'item' : 'itens'} — compre onde achar melhor`, '', lc.semPreco, esconder));
   }
   if (buscaCompra) filtrar(buscaCompra);
   const rota = cartaoRota();
   if (rota) tela.append(rota);
+  if (fechar && !quaseTudo) tela.append(fechar);
   tela.append(h('div', { class: 'grade2', style: { margin: '6px 0 20px' } },
     h('button', { class: 'btn', onclick: () => compartilhar(lc) }, icone('share'), 'Enviar lista'),
     h('button', { class: 'btn', onclick: async () => {
@@ -141,7 +145,7 @@ function linhaOrcado(lc) {
 function linhaValor(o) {
   if (o.estado === 'sem') return h('button', { class: 'link-base', onclick: () => app.abrirTotais() }, icone('card'), 'Definir o valor do mês');
   return h('div', { class: `orc-linha ${o.estado}` }, h('span', { class: 'num' }, o.estado === 'passou' ? `Passou ${fmtRS(-o.sobra)} do valor` : `Sobram ${fmtRS(o.sobra)} do valor`),
-    o.semPreco ? h('small', null, `${o.semPreco} sem preço fora da conta`) : null);
+    o.semPreco ? h('small', null, `${o.semPreco} sem preço fora da conta`) : o.estimados ? h('small', null, `${o.estimados} com preço do mês passado`) : null);
 }
 
 // Rota sugerida: em poucos mercados pagando quase o mesmo (para economizar viagem)
@@ -156,7 +160,8 @@ function cartaoRota() {
     h('p', { class: 'sub' }, `Comprando tudo no mais barato você passa em ${r.usados} mercados e paga ${fmtRS(r.ideal)}. Com menos paradas:`),
     r.opcoes.map((o) => h('div', { class: 'rota-op' },
       h('div', { class: 'tx' }, h('b', null, o.mercados.map((m) => m.nome).join(' + ')),
-        h('small', { class: 'num' }, `${fmtRS(o.total)} · `, h('span', { class: `extra${o.extra <= 0.005 ? ' zero' : ''}` }, o.extra <= 0.005 ? 'mesmo valor' : `+${fmtRS(o.extra)}`))),
+        h('small', { class: 'num' }, `${fmtRS(o.total)} · `, h('span', { class: `extra${o.extra <= 0.005 ? ' zero' : ''}` }, o.extra <= 0.005 ? 'mesmo valor' : `+${fmtRS(o.extra)}`)),
+        o.faltam.length ? h('small', null, `Falta lá: ${o.faltam.join(', ')}`) : null),
       rotaAtual(o) ? h('span', { class: 'dir' }, icone('check'), 'em uso') :
         h('button', { class: 'btn pequeno', onclick: () => {
           const desfazer = loja.lote(() => { for (const m of loja.mercados()) loja.setForaCompra(mes, m.id, !o.ids.includes(m.id)); });
@@ -216,7 +221,9 @@ function itemCompra(it) {
       real ? h('div', { class: `gondola ${dif > 0 ? 'mais' : dif < 0 ? 'menos' : ''}` },
         it.nota ? `nota ${fmtRS(it.nota.preco)}${it.pago ? ` · gôndola ${fmtRS(it.pago.preco)}` : ''}${txtOrcado}` : `gôndola ${fmtRS(it.pago.preco)}${txtOrcado}`) : null,
       it.faltou.length ? h('div', { class: 'manual' }, `não achou no ${it.faltou.join(', ')}`) : null,
-      it.manual ? h('div', { class: 'manual' }, 'mercado escolhido por você') : null),
+      it.estimado ? h('div', { class: 'manual' }, `preço de ${nomeMes(it.estimado, true)}, falta conferir`) : null,
+      it.manual ? h('div', { class: 'manual' }, 'mercado escolhido por você') : null,
+      it.soEm ? h('div', { class: 'manual' }, `só tem preço no ${it.soEm.nome} (${fmtRS(it.soEm.preco)}), fora da rota`) : null),
     h('button', { class: `vl num${it.pago ? ' tem' : ''}`, 'aria-label': `Preço da gôndola de ${it.p.nome}`, onclick: () => gondola(it) }, it.total != null ? precoEtq(it.total, { cifrao: false }) : '＋ R$'),
     it.ok
       ? h('button', { class: `btn-ic${it.pago ? ' tem' : ''}`, 'aria-label': `Gôndola de ${it.p.nome}`, onclick: () => gondola(it) }, icone('tag'))
@@ -279,8 +286,8 @@ function deslizar(el, frente, { direita, esquerda }) {
 // Preço e quantidade da gôndola: anotar (com aviso se subiu muito) e, se quiser, já pôr no carrinho
 function gondola(it) {
   const { loja, mes } = app;
-  const rota = loja.listaCompra(mes).grupos.map((g) => g.mercado);
-  const selMerc = it.mid ? null : h('select', { class: 'entrada' }, rota.map((m) => h('option', { value: m.id }, m.nome)));
+  const rota = loja.listaCompra(mes).grupos;
+  const selMerc = it.mid ? null : h('select', { class: 'entrada' }, rota.filter((g) => !g.foraDaRota).map(({ mercado: m }) => h('option', { value: m.id }, m.nome)));
   const inpQtd = h('input', { class: 'entrada num', inputmode: 'decimal', value: fmtQ(it.pago?.qtd ?? it.p.qtd), enterkeyhint: 'next' });
   const inpPreco = h('input', { class: 'entrada num', inputmode: 'decimal', value: fmtN(it.pago?.preco ?? it.preco), placeholder: 'R$ por unidade', autofocus: true, enterkeyhint: 'done',
     style: { fontSize: '1.25rem', fontWeight: 700 } });
@@ -289,7 +296,7 @@ function gondola(it) {
   const inpMarca = h('input', { class: 'entrada', value: it.marca || '', placeholder: 'Ex.: Italac 1L', autocapitalize: 'sentences' });
   let eraOutro = it.outroTam || false;
   const chk = h('input', { type: 'checkbox', checked: !eraOutro });
-  const nomeMerc = () => (it.mid ? rota.find((m) => m.id === it.mid)?.nome : rota.find((m) => m.id === selMerc.value)?.nome) || '';
+  const nomeMerc = () => rota.find((g) => g.mercado.id === (it.mid || selMerc.value))?.mercado.nome || '';
   const rotChk = h('span');
   const conta = h('div', { class: 'aviso', style: { background: 'var(--card2)', borderColor: 'var(--linha)', color: 'var(--texto)' } });
   const erro = h('div', { class: 'aviso erro', hidden: true });

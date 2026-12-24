@@ -10,8 +10,10 @@
 //   mes:<AAAA-MM>           mês          { criado }
 //   p:<mes>:<pid>           produto      { nome, cat, qtd, obs }      (pid é o mesmo em todos os meses)
 //   r:<mes>:<pid>:<mid>     preço        { preco, marca, auto, obs }  (auto = marca copiada de outro mercado)
-//   k:<lista>:<pid>         modo compra  { ok, merc, faltou, pagoPreco, pagoQtd, estPreco, atualizou }
-//                           (ok = no carrinho, merc = mercado escolhido, pagoPreco/pagoQtd = preço e qtd vistos na gôndola,
+//                           certo = preço estranho que alguém confirmou
+//   po:<mes>:<pid>          preço da internet para conferir { loja, preco, marca, link, quando } (gravado pelo Claude; vira r: do mercado "Online" ao confirmar)
+//   k:<lista>:<pid>         modo compra  { ok, merc, comprou, faltou, pagoPreco, pagoQtd, estPreco, atualizou }
+//                           (ok = no carrinho, merc = mercado escolhido, comprou = mercado onde foi posto no carrinho (1.15), pagoPreco/pagoQtd = preço e qtd vistos na gôndola,
 //                            pagoMarca = marca/tamanho da gôndola, outroTam = tamanho diferente do pesquisado: preço não comparável)
 //   cm:<mes>                modo compra  { fora: [mid…] }             (mercados que não vou visitar)
 //   l:<lista>               lista        { nome, criado, orcamento, dieta, dietaQtd }  (listas extras do mês e nome/limite da nº 1; dieta = { de, ate, quando };
@@ -166,6 +168,9 @@ export function moedaDeDigitos(txt) {
   return `${reais},${centavos.slice(-2)}`;
 }
 
+// Dá para comparar por kg/L/un? Mais de 20 vezes de diferença é tamanho digitado errado ("1g" no lugar de "1kg").
+const mesmaMedida = (a, b) => a.base === b.base && Math.max(a.qtd / b.qtd, b.qtd / a.qtd) <= 20;
+
 // Quanto o preço mudou (%) em relação ao mês anterior, comparando o que é comparável:
 // mesmo tamanho → preço da embalagem; tamanhos diferentes conhecidos → preço por kg/litro/unidade;
 // tamanho desconhecido em um dos meses e marca diferente → não dá para comparar (null).
@@ -173,11 +178,17 @@ export function variacaoPreco(atual, anterior) {
   if (typeof atual?.preco !== 'number' || typeof anterior?.preco !== 'number' || !anterior.preco) return null;
   const ta = lerTamanho(atual.marca), tb = lerTamanho(anterior.marca);
   if (ta && tb) {
-    if (ta.base !== tb.base) return null;
+    if (!mesmaMedida(ta, tb)) return null;
     return ((atual.preco / ta.qtd) / (anterior.preco / tb.qtd) - 1) * 100;
   }
   if ((ta || tb) && norm(atual.marca) !== norm(anterior.marca)) return null;
   return (atual.preco / anterior.preco - 1) * 100;
+}
+
+// Preço da linha l convertido para a embalagem de ref (null = tamanhos que não dá para comparar, ex.: kg e litro)
+function noTamanhoDe(l, ref) {
+  if (!l.tam || !ref.tam) return l.preco;
+  return mesmaMedida(l.tam, ref.tam) ? l.porUnid * ref.tam.qtd : null;
 }
 
 // Palavras que não ajudam a reconhecer um produto ("Leite de coco" ≈ "LEITE COCO")
@@ -234,6 +245,10 @@ const temFrase = (ws, frase) => palavrasNota(frase).every((r) => ws.some((w) => 
 // a palavra do produto aparece na nota inteira ou abreviada ("DESN" → desnatado)
 const bate = (nota, w) => nota.some((x) => x === w || (x.length >= 3 && w.startsWith(x)) || (w.length >= 3 && x.startsWith(w)));
 
+// k: sem o que foi visto na gôndola
+const SEM_GONDOLA = { pagoPreco: null, pagoQtd: null, pagoMarca: null, outroTam: false, estPreco: null, atualizou: false };
+
+const centavos = (v) => Math.round(v * 100) / 100;
 const igual = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // Desempate determinístico quando dois aparelhos gravam a mesma chave no mesmo milissegundo
 export const vence = (novo, atual) => !atual || novo.u > atual.u ||
@@ -315,7 +330,7 @@ export class Loja {
 
   // ---------- índices em memória ----------
   _reindexar() {
-    this.ix = { m: new Map(), c: new Map(), mes: new Map(), p: new Map(), r: new Map(), k: new Map(), cm: new Map(), l: new Map(), q: new Map(), fb: new Map(), oc: new Map(), mc: new Map(), nf: new Map(), vd: new Map() };
+    this.ix = { m: new Map(), c: new Map(), mes: new Map(), p: new Map(), r: new Map(), k: new Map(), cm: new Map(), l: new Map(), q: new Map(), fb: new Map(), oc: new Map(), mc: new Map(), nf: new Map(), vd: new Map(), po: new Map() };
     for (const r of this.recs.values()) this._indexar(r.k, r.v);
   }
 
@@ -326,7 +341,7 @@ export class Loja {
     const pega = (mapa, chave) => { let x = mapa.get(chave); if (!x) mapa.set(chave, x = new Map()); return x; };
     const poe = (mapa, chave, val) => (val === null || val === undefined ? mapa.delete(chave) : mapa.set(chave, val));
     if (t === 'm' || t === 'c' || t === 'mes' || t === 'cm' || t === 'l' || t === 'fb' || t === 'oc' || t === 'mc' || t === 'nf' || t === 'vd') poe(ix[t], partes[1], v);
-    else if (t === 'p' || t === 'k' || t === 'q') poe(pega(ix[t], partes[1]), partes[2], v);
+    else if (t === 'p' || t === 'k' || t === 'q' || t === 'po') poe(pega(ix[t], partes[1]), partes[2], v);
     else if (t === 'r') poe(pega(ix.r, `${partes[1]}:${partes[2]}`), partes[3], v);
   }
 
@@ -430,14 +445,18 @@ export class Loja {
 
   // ---------- cálculos ----------
   // Comparação de um produto entre os mercados ativos (arquivados não entram).
-  calcProduto(mes, pid, mercados = this.mercados()) {
+  // estimar: produto sem nenhum preço no mês usa o último preço de cada mercado (linha.est = de que mês é).
+  calcProduto(mes, pid, mercados = this.mercados(), { estimar = false } = {}) {
+    if (estimar) estimar = !this.mercados().some((m) => typeof this.preco(mes, pid, m.id)?.preco === 'number');
     const p = this.produto(mes, pid);
     const qtd = p?.qtd ?? null;
     const linhas = mercados.map((m) => {
       const r = this.preco(mes, pid, m.id) || {};
-      const preco = typeof r.preco === 'number' ? r.preco : null;
-      const tam = r.marca ? lerTamanho(r.marca) : null;
-      return { mid: m.id, nome: m.nome, preco, marca: r.marca || '', auto: !!r.auto, obs: r.obs || '', aceita: this.marcaAceita(pid, r.marca),
+      const ant = estimar ? this.ultimoPreco(mes, pid, m.id) : null;
+      const preco = typeof r.preco === 'number' ? r.preco : ant?.preco ?? null;
+      const marca = r.marca || ant?.marca || '';
+      const tam = marca ? lerTamanho(marca) : null;
+      return { mid: m.id, nome: m.nome, preco, marca, auto: !!r.auto, obs: r.obs || '', aceita: this.marcaAceita(pid, marca), est: ant?.mes || null,
         total: preco !== null && qtd ? preco * qtd : null, tam, porUnid: tam && preco !== null ? preco / tam.qtd : null };
     });
     const comPreco = linhas.filter((l) => l.preco !== null);
@@ -452,6 +471,7 @@ export class Loja {
       mercMenor: primeiro?.mid || null,
       nomeMercMenor: primeiro?.nome || '',
       marcaMenor: primeiro?.marca || '',
+      estimado: primeiro?.est || null,
       totalMenor: menor !== null && qtd ? menor * qtd : null,
       pesquisados: comPreco.length,
       faltam: linhas.length - comPreco.length,
@@ -475,52 +495,19 @@ export class Loja {
     return { totalGeral, sub, comQtd, comPreco, totalItens, completos, mercados };
   }
 
-  // Lista do modo compra: cada item (com quantidade) vai para o mercado mais barato
-  // entre os que vou visitar, a não ser que eu tenha escolhido outro à mão.
+  // Lista do modo compra: cada item (com quantidade) vai para o mercado mais barato entre os que vou visitar, a não ser
+  // que eu tenha escolhido outro à mão. O que já está no carrinho fica no mercado onde foi comprado, mesmo fora da rota.
   listaCompra(mes) {
-    const todos = this.mercados();
-    const fora = new Set(this.ix.cm.get(mes)?.fora || []);
-    const vou = todos.filter((m) => !fora.has(m.id));
-    const grupos = new Map(vou.map((m) => [m.id, { mercado: m, itens: [], total: 0, feitos: 0 }]));
+    const ctx = this._ctxCompra(mes);
+    const novoGrupo = (m) => ({ mercado: m, itens: [], total: 0, feitos: 0 });
+    const grupos = new Map(ctx.vou.map((m) => [m.id, novoGrupo(m)]));
     const semPreco = [];
-    const cats = new Map(this.categorias().map((c, i) => [c.id, { ...c, i }]));
-    const oc = this.ix.oc.get(mes)?.itens || {};
     for (const p of this.produtos(mes)) {
       if (!p.qtd) continue;
-      const k = this.ix.k.get(mes)?.get(p.id) || {};
-      // "Não achei": o item sai desse mercado e vai para o próximo mais barato
-      const faltou = new Set(k.faltou || []);
-      const c = this.calcProduto(mes, p.id, vou.filter((m) => !faltou.has(m.id)));
-      // Preço da gôndola: vale o que ela viu na prateleira (quantidade e preço), mesmo antes de pôr no carrinho
-      const temPago = typeof k.pagoPreco === 'number' || typeof k.pagoQtd === 'number';
-      const temNota = typeof k.notaPreco === 'number';
-      const real = temPago || temNota;
-      const precoEm = (m) => c.linhas.find((l) => l.mid === m)?.preco ?? null;
-      const usaEscolhido = k.merc && grupos.has(k.merc) && !faltou.has(k.merc) && (precoEm(k.merc) !== null || (temPago && typeof k.pagoPreco === 'number') || temNota);
-      const mid = usaEscolhido ? k.merc : c.mercMenor;
-      const item = { p, c, ok: !!k.ok, manual: mid === k.merc && !!k.merc && !real, cat: cats.get(p.cat), orcado: oc[p.id]?.[0] ?? null,
-        faltou: todos.filter((m) => faltou.has(m.id)).map((m) => m.nome) };
-      if (!mid) { semPreco.push(item); continue; }
-      const l = c.linhas.find((x) => x.mid === mid);
-      item.mid = mid; item.marca = (temPago && k.pagoMarca) || l.marca || c.marcaMenor;
-      item.preco = l.preco ?? k.pagoPreco ?? k.notaPreco;
-      item.totalEst = item.preco * p.qtd;
-      item.total = item.totalEst;
-      // a diferença da gôndola é contra o orçado congelado (ou, sem ele, contra o pesquisado antes da gôndola)
-      const ref = typeof item.orcado === 'number' ? item.orcado : k.estPreco;
-      if (real && typeof ref === 'number') item.totalEst = ref * p.qtd;
-      item.semEst = real && typeof ref !== 'number'; // não tinha preço pesquisado
-      if (temPago) {
-        item.pago = { preco: k.pagoPreco ?? item.preco, qtd: k.pagoQtd ?? p.qtd };
-        item.total = item.pago.preco * item.pago.qtd;
-        // outro tamanho na gôndola: não dá para comparar com o orçado (o preço é de outra embalagem)
-        if (k.outroTam) { item.outroTam = true; item.totalEst = item.total; }
-      }
-      if (temNota) {
-        item.nota = { preco: k.notaPreco, qtd: k.notaQtd ?? p.qtd };
-        item.total = item.nota.preco * item.nota.qtd;
-      }
-      const g = grupos.get(mid);
+      const item = this._itemCompra(mes, p, ctx);
+      if (!item.mid) { semPreco.push(item); continue; }
+      if (!grupos.has(item.mid)) grupos.set(item.mid, { ...novoGrupo({ id: item.mid, ...this.ix.m.get(item.mid) }), foraDaRota: true });
+      const g = grupos.get(item.mid);
       g.itens.push(item); g.total += item.total; if (item.ok) g.feitos++;
     }
     const porCat = (a, b) => (a.cat?.i ?? 99) - (b.cat?.i ?? 99) || a.p.nome.localeCompare(b.p.nome, 'pt');
@@ -528,11 +515,66 @@ export class Loja {
     semPreco.sort(porCat);
     const lista = [...grupos.values()];
     return {
-      grupos: lista, semPreco, fora, todos,
+      grupos: lista, semPreco, fora: ctx.fora, todos: ctx.todos,
       total: lista.reduce((s, g) => s + g.total, 0),
       itens: lista.reduce((s, g) => s + g.itens.length, 0) + semPreco.length,
       feitos: lista.reduce((s, g) => s + g.feitos, 0) + semPreco.filter((i) => i.ok).length,
     };
+  }
+
+  _ctxCompra(mes) {
+    const todos = this.mercados();
+    const fora = new Set(this.ix.cm.get(mes)?.fora || []);
+    return { todos, fora, vou: todos.filter((m) => !fora.has(m.id)), cats: new Map(this.categorias().map((c, i) => [c.id, { ...c, i }])), oc: this.ix.oc.get(mes)?.itens || {} };
+  }
+
+  // Um item da compra: em que mercado está (mid; sem mid = sem preço na rota) e quanto custa
+  _itemCompra(mes, p, { todos, vou, cats, oc }) {
+    const k = this.ix.k.get(mes)?.get(p.id) || {};
+    // "Não achei": o item sai desse mercado e vai para o próximo mais barato
+    const faltou = new Set(k.faltou || []);
+    // já no carrinho: vale o mercado da compra (antes da 1.15 ele não era gravado: usa o escolhido ou o do orçado)
+    const fixo = k.ok ? [k.comprou, k.merc, oc[p.id]?.[1]].find((m) => m && this.ix.m.has(m) && !faltou.has(m)) : null;
+    const olhar = vou.filter((m) => !faltou.has(m.id));
+    if (fixo && !olhar.some((m) => m.id === fixo)) olhar.push({ id: fixo, ...this.ix.m.get(fixo) });
+    const c = this.calcProduto(mes, p.id, olhar, { estimar: true });
+    const precoEm = (m) => c.linhas.find((l) => l.mid === m)?.preco ?? null;
+    // Preço da gôndola/nota: vale o que ela viu na prateleira (quantidade e preço), só no mercado onde ela viu
+    const noMerc = (mid) => mid === k.merc || (k.ok && !k.merc);
+    const temReal = typeof k.pagoPreco === 'number' || typeof k.notaPreco === 'number';
+    const naRota = k.merc && vou.some((m) => m.id === k.merc) && !faltou.has(k.merc) && (precoEm(k.merc) !== null || temReal);
+    const mid = fixo ? (precoEm(fixo) !== null || (temReal && noMerc(fixo)) ? fixo : null) : naRota ? k.merc : c.mercMenor;
+    const temPago = noMerc(mid) && (typeof k.pagoPreco === 'number' || typeof k.pagoQtd === 'number');
+    const temNota = noMerc(mid) && typeof k.notaPreco === 'number';
+    const real = temPago || temNota;
+    const item = { p, c, ok: !!k.ok, manual: mid === k.merc && !!k.merc && !real, cat: cats.get(p.cat), orcado: oc[p.id]?.[0] ?? null,
+      faltou: todos.filter((m) => faltou.has(m.id)).map((m) => m.nome) };
+    if (!mid) {
+      const outro = this.calcProduto(mes, p.id, todos.filter((m) => !faltou.has(m.id)), { estimar: true });
+      if (outro.mercMenor) item.soEm = { mid: outro.mercMenor, nome: outro.nomeMercMenor, preco: outro.menor };
+      return item;
+    }
+    const l = c.linhas.find((x) => x.mid === mid);
+    item.mid = mid; item.marca = (temPago && k.pagoMarca) || l.marca || c.marcaMenor;
+    item.preco = l.preco ?? k.pagoPreco ?? k.notaPreco;
+    if (l.est && !real) item.estimado = l.est; // preço do mês passado, ainda não confirmado
+    item.totalEst = item.preco * p.qtd;
+    item.total = item.totalEst;
+    // a diferença da gôndola é contra o orçado congelado (ou, sem ele, contra o pesquisado antes da gôndola)
+    const ref = typeof item.orcado === 'number' ? item.orcado : k.estPreco;
+    if (real && typeof ref === 'number') item.totalEst = ref * p.qtd;
+    item.semEst = real && typeof ref !== 'number'; // não tinha preço pesquisado
+    if (temPago) {
+      item.pago = { preco: k.pagoPreco ?? item.preco, qtd: k.pagoQtd ?? p.qtd };
+      item.total = item.pago.preco * item.pago.qtd;
+      // outro tamanho na gôndola: não dá para comparar com o orçado (o preço é de outra embalagem)
+      if (k.outroTam) { item.outroTam = true; item.totalEst = item.total; }
+    }
+    if (temNota) {
+      item.nota = { preco: k.notaPreco, qtd: k.notaQtd ?? p.qtd };
+      item.total = item.nota.preco * item.nota.qtd;
+    }
+    return item;
   }
 
   // ---------- valor para gastar no mês (cartão, VR, débito…) ----------
@@ -583,7 +625,7 @@ export class Loja {
     const noCarrinho = itens.filter((i) => i.ok).reduce((s, i) => s + i.total, 0);
     const pagos = itens.filter((i) => i.pago || i.nota);
     const difCaixa = Math.round(pagos.filter((i) => !i.semEst).reduce((s, i) => s + i.total - i.totalEst, 0) * 100) / 100;
-    const base = { tipo, lista: tipo === 'lista' ? listas[0] : null, porLista, valor, planejado, noCarrinho, foraLista, notas: itens.filter((i) => i.nota).length, pagos: pagos.length, difCaixa, semPreco: lc.semPreco.length, itens: lc.itens,
+    const base = { tipo, lista: tipo === 'lista' ? listas[0] : null, porLista, valor, planejado, noCarrinho, foraLista, notas: itens.filter((i) => i.nota).length, pagos: pagos.length, difCaixa, semPreco: lc.semPreco.length, itens: lc.itens, estimados: itens.filter((i) => i.estimado && !i.ok).length,
       maiores: itens.slice().sort((a, b) => b.total - a.total).slice(0, 5) };
     if (!valor) return { ...base, estado: 'sem', sobra: null, pct: null };
     const sobra = Math.round((valor - planejado) * 100) / 100;
@@ -710,8 +752,9 @@ export class Loja {
     return this.produtos(mes).filter((p) => p.id !== exceto && norm(p.nome) === n);
   }
 
-  // Rota sugerida: com quais 1, 2 ou 3 mercados dá para comprar tudo pagando quase o mesmo.
-  // Só entram itens com quantidade e com preço em algum mercado; considera os "não achei".
+  // Rota sugerida: com quais 1, 2 ou 3 mercados dá para comprar tudo (ou quase) pagando quase o mesmo.
+  // Só entram itens com quantidade e com preço em algum mercado; considera os "não achei". Até 10% dos itens podem não ter
+  // preço na rota (faltam: os nomes): eles entram na conta pelo preço de onde têm, para as rotas serem comparáveis.
   sugerirRota(mes) {
     const mercs = this.mercados();
     const itens = [];
@@ -719,81 +762,161 @@ export class Loja {
       if (!p.qtd) continue;
       const faltou = new Set(this.ix.k.get(mes)?.get(p.id)?.faltou || []);
       const precos = new Map();
-      for (const m of mercs) {
-        const r = this.preco(mes, p.id, m.id);
-        if (typeof r?.preco === 'number' && !faltou.has(m.id) && this.marcaAceita(p.id, r.marca)) precos.set(m.id, r.preco * p.qtd);
-      }
-      if (precos.size) itens.push(precos);
+      for (const l of this.calcProduto(mes, p.id, mercs, { estimar: true }).linhas) if (l.total !== null && l.aceita && !faltou.has(l.mid)) precos.set(l.mid, l.total);
+      if (precos.size) itens.push({ nome: p.nome, precos, menor: Math.min(...precos.values()) });
     }
     if (!itens.length || mercs.length < 2) return null;
-    const custo = (ids) => {
+    const podeFaltar = Math.floor(itens.length * 0.1);
+    const ideal = itens.reduce((s, i) => s + i.menor, 0);
+    const usados = new Set(itens.map((i) => [...i.precos].sort((a, b) => a[1] - b[1])[0][0])).size;
+    const melhores = [];
+    const avaliar = (ids) => {
       let total = 0;
-      for (const pr of itens) {
-        let menor = null;
-        for (const id of ids) { const v = pr.get(id); if (v !== undefined && (menor === null || v < menor)) menor = v; }
-        if (menor === null) return null; // algum item não tem preço nesses mercados
-        total += menor;
+      const faltam = [];
+      for (const i of itens) {
+        const aqui = ids.filter((id) => i.precos.has(id)).map((id) => i.precos.get(id));
+        if (aqui.length) total += Math.min(...aqui); else { faltam.push(i.nome); total += i.menor; }
       }
-      return total;
+      if (faltam.length > podeFaltar) return;
+      const m = melhores[ids.length];
+      if (!m || faltam.length < m.faltam.length || (faltam.length === m.faltam.length && total < m.total)) {
+        melhores[ids.length] = { ids: [...ids], mercados: ids.map((id) => mercs.find((x) => x.id === id)), total, extra: Math.round((total - ideal) * 100) / 100, faltam };
+      }
     };
-    const todos = mercs.map((m) => m.id);
-    const ideal = custo(todos);
-    const usados = new Set(itens.map((pr) => [...pr].sort((a, b) => a[1] - b[1])[0][0])).size;
-    const opcoes = [];
     const combinar = (ini, atual, tam) => {
-      if (atual.length === tam) {
-        const t = custo(atual);
-        if (t !== null) opcoes.push({ ids: [...atual], mercados: atual.map((id) => mercs.find((m) => m.id === id)), total: t, extra: Math.round((t - ideal) * 100) / 100 });
-        return;
-      }
-      for (let i = ini; i < todos.length; i++) { atual.push(todos[i]); combinar(i + 1, atual, tam); atual.pop(); }
+      if (atual.length === tam) return avaliar(atual);
+      for (let i = ini; i < mercs.length; i++) combinar(i + 1, [...atual, mercs[i].id], tam);
     };
     for (let tam = 1; tam <= Math.min(3, usados - 1); tam++) combinar(0, [], tam);
-    opcoes.sort((a, b) => a.ids.length - b.ids.length || a.total - b.total);
-    // a melhor de cada tamanho
-    const melhores = [];
-    for (const o of opcoes) if (!melhores.some((x) => x.ids.length === o.ids.length)) melhores.push(o);
-    return { ideal, usados, itens: itens.length, opcoes: melhores };
+    return { ideal, usados, itens: itens.length, opcoes: melhores.filter(Boolean) };
   }
 
   // ---------- resumo e história (1.13) ----------
-  // Quanto a lista economiza comprando cada item no mais barato, contra a média dos outros mercados com preço
-  economia(lista) {
-    let e = 0;
-    for (const p of this.produtos(lista)) {
-      if (!p.qtd) continue;
-      const c = this.calcProduto(lista, p.id);
-      const outros = c.linhas.filter((l) => l.preco !== null && l.aceita && !c.baratos.has(l.mid));
-      if (c.menor === null || !outros.length) continue;
-      e += (outros.reduce((s, l) => s + l.preco, 0) / outros.length - c.menor) * p.qtd;
+  // Comprar repartido × comprar tudo num mercado só (o que tem mais itens da lista). Só entram os itens que ele também tem, no mesmo
+  // tamanho. dif > 0 = repartido saiu mais barato. comprados: só o que está no carrinho. null = não dá para comparar.
+  umMercadoSo(listas, { comprados = false } = {}) {
+    const itens = listas.flatMap((lista) => this.listaCompra(lista).grupos.flatMap((g) => g.itens).filter((i) => (!comprados || i.ok) && !i.outroTam).map((i) => ({ ...i, lista })));
+    const melhor = this.mercados().map((mercado) => {
+      let n = 0, dif = 0;
+      for (const i of itens) {
+        const [l] = this.calcProduto(i.lista, i.p.id, [mercado], { estimar: true }).linhas;
+        const la = l.preco !== null && l.aceita ? noTamanhoDe(l, { tam: lerTamanho(i.marca || '') }) : null;
+        if (la === null) continue;
+        n++;
+        if (i.mid !== mercado.id) dif += la * ((i.nota || i.pago)?.qtd ?? i.p.qtd) - i.total;
+      }
+      return { mercado, n, de: itens.length, dif: centavos(dif) };
+    }).sort((a, b) => b.n - a.n || a.dif - b.dif)[0];
+    if (!melhor || melhor.n < itens.length / 2 || new Set(itens.map((i) => i.mid)).size < 2) return null;
+    return melhor;
+  }
+
+  // Gasto de verdade: o que está no carrinho (nota > gôndola > pesquisado) mais o que a nota trouxe de fora da lista
+  gasto(listas) {
+    const mercs = new Map(), cats = new Map(), semPreco = [], estimados = [], faltaram = [];
+    let total = 0, orcado = 0, gastoOrcado = 0, comOrcado = 0, comprados = 0;
+    const somar = (mapa, id, nome, valor, n = 1) => { const x = mapa.get(id) || { id, nome, n: 0, total: 0 }; x.n += n; x.total = centavos(x.total + valor); mapa.set(id, x); };
+    for (const lista of listas) {
+      const lc = this.listaCompra(lista);
+      for (const i of [...lc.grupos.flatMap((g) => g.itens), ...lc.semPreco]) {
+        const item = { ...i, lista };
+        if (!i.ok) { faltaram.push(item); continue; }
+        comprados++;
+        if (!i.mid) { semPreco.push(item); continue; }
+        if (i.estimado) estimados.push(item);
+        total += i.total;
+        if (typeof i.orcado === 'number') { comOrcado++; orcado += i.orcado * i.p.qtd; gastoOrcado += i.total; }
+        somar(mercs, i.mid, this.ix.m.get(i.mid)?.nome || 'Outro', i.total);
+        somar(cats, i.cat?.id || '_', i.cat?.nome || 'Sem categoria', i.total);
+      }
     }
-    return Math.round(e * 100) / 100;
+    let foraLista = 0;
+    for (const n of this.notas()) if (listas.includes(n.lista)) for (const i of this.itensForaDaLista(n)) {
+      foraLista += i.vTotal || 0;
+      somar(mercs, n.mid, this.ix.m.get(n.mid)?.nome || 'Outro', i.vTotal || 0);
+      somar(cats, '_fora', 'Fora da lista', i.vTotal || 0);
+    }
+    const ordem = (mapa) => [...mapa.values()].sort((a, b) => b.total - a.total);
+    return { total: centavos(total + foraLista), foraLista: centavos(foraLista), comprados, porMercado: ordem(mercs), porCategoria: ordem(cats), semPreco, estimados, faltaram,
+      comOrcado, orcado: centavos(orcado), difOrcado: centavos(gastoOrcado - orcado) };
   }
 
-  economiaMes(mes) { return Math.round(this.listas(mes).reduce((s, l) => s + this.economia(l), 0) * 100) / 100; }
-
-  // Menor preço de cada produto do mês (para comparar meses)
-  _menores(mes) {
-    const m = new Map();
-    for (const p of this.produtos(mes)) { const v = this.calcProduto(mes, p.id).menor; if (v !== null) m.set(p.id, v); }
-    return m;
+  // Preço que foge muito (menos de 40% ou mais de 2,5 vezes) da mediana dos outros mercados ou, com menos de 2 outros, do último preço:
+  // costuma ser erro de digitação. Vale até alguém confirmar (certo) ou ver o preço na gôndola ou na nota. { ref, base } ou null
+  precoEstranho(lista, pid, mid) {
+    const r = this.preco(lista, pid, mid);
+    if (typeof r?.preco !== 'number' || !r.preco || r.certo === r.preco) return null;
+    const mes = mesDe(lista);
+    if (this.listas(mes).some((l) => { const k = this.ix.k.get(l)?.get(pid); return k && (k.pagoPreco === r.preco || k.notaPreco === r.preco); })) return null;
+    const { linhas } = this.calcProduto(mes, pid);
+    const eu = linhas.find((l) => l.mid === mid);
+    if (!eu) return null; // mercado arquivado
+    const outros = linhas.filter((l) => l !== eu && l.preco).map((l) => noTamanhoDe(l, eu)).filter((v) => v !== null).sort((a, b) => a - b);
+    const meio = outros.length >> 1;
+    const ref = outros.length < 2 ? this.ultimoPreco(mes, pid, mid)?.preco : outros.length % 2 ? outros[meio] : (outros[meio - 1] + outros[meio]) / 2;
+    return ref && (r.preco < ref * 0.4 || r.preco > ref * 2.5) ? { ref, base: outros.length < 2 ? 'antes' : 'outros' } : null;
   }
 
-  // Quanto o menor preço de cada produto mudou de um mês para o outro (%), do que mais subiu ao que mais baixou
+  confirmarPreco(mes, pid, mid) { this._setR(mes, pid, mid, { certo: this.preco(mes, pid, mid)?.preco ?? null }); }
+
+  // ---------- preços da internet (o Claude acha, a família confirma) ----------
+  propostasOnline(lista) {
+    const mapa = this.ix.po.get(mesDe(lista)) || new Map();
+    return this.produtos(lista).filter((p) => mapa.has(p.id)).map((p) => ({ p, v: mapa.get(p.id) }));
+  }
+
+  // Vira preço do mercado "Online" (criado na primeira vez); a loja fica na observação
+  usarOnline(lista, pids) {
+    const mes = mesDe(lista);
+    return this.lote(() => {
+      const m = this.mercados({ todos: true }).find((x) => norm(x.nome) === 'online');
+      const mid = m?.id || this.addMercado('Online');
+      if (m?.arquivado) this.arquivarMercado(mid, false);
+      for (const pid of pids) {
+        const v = this.get(`po:${mes}:${pid}`);
+        if (!v) continue;
+        this._setR(mes, pid, mid, { preco: v.preco, marca: v.marca || '', auto: false, obs: v.loja });
+        this.del(`po:${mes}:${pid}`);
+      }
+    });
+  }
+
+  descartarOnline(lista, pids) { return this.lote(() => { for (const pid of pids) this.del(`po:${mesDe(lista)}:${pid}`); }); }
+
+  // Há quantos dias alguém mexeu neste preço (null = não há preço)
+  idadePreco(mes, pid, mid) {
+    const rec = this.recs.get(`r:${mesDe(mes)}:${pid}:${mid}`);
+    return typeof rec?.v?.preco === 'number' ? Math.max(0, Math.floor((Date.now() - rec.u) / 864e5)) : null;
+  }
+
+  // Preços estranhos dos itens da lista
+  estranhos(lista) {
+    return this.produtos(lista).filter((p) => p.qtd).flatMap((p) => this.mercados().map((m) => ({ p, mid: m.id, nome: m.nome, preco: this.preco(lista, p.id, m.id)?.preco, ...this.precoEstranho(lista, p.id, m.id) })))
+      .filter((x) => x.ref);
+  }
+
+  // Quanto o menor preço do produto mudou de um mês para o outro (%), por kg/L/un quando a embalagem mudou.
+  // null = sem preço num dos meses, embalagens que não dá para comparar ou preço estranho (provável erro de digitação).
+  variacaoMenor(de, ate, pid) {
+    const linha = (mes) => { const c = this.calcProduto(mes, pid); return c.menor === null || this.precoEstranho(mes, pid, c.mercMenor) ? null : c.linhas.find((l) => l.mid === c.mercMenor); };
+    const pct = variacaoPreco(linha(ate), linha(de));
+    return pct > 150 || pct < -60 ? null : pct; // mesma régua do preço estranho
+  }
+
+  // O menor preço de cada produto, do que mais subiu ao que mais baixou
   variacoes(de, ate) {
-    const a = this._menores(de), b = this._menores(ate);
-    return [...b].filter(([pid]) => a.has(pid)).map(([pid, v]) => ({ p: this.produto(ate, pid), pct: Math.round((v / a.get(pid) - 1) * 1000) / 10 }))
-      .sort((x, y) => y.pct - x.pct);
+    return this.produtos(ate).map((p) => ({ p, pct: this.variacaoMenor(de, ate, p.id) })).filter((x) => x.pct !== null)
+      .map((x) => ({ p: x.p, pct: Math.round(x.pct * 10) / 10 })).sort((x, y) => y.pct - x.pct);
   }
 
   // Inflação do carrinho da família: os mesmos produtos nos dois meses, pesados pela quantidade de agora (1 se não tem)
   inflacao(de, ate) {
-    const a = this._menores(de), b = this._menores(ate);
     let va = 0, vb = 0, n = 0;
-    for (const [pid, v] of b) {
-      if (!a.has(pid)) continue;
-      const w = this.produto(ate, pid)?.qtd || 1;
-      va += a.get(pid) * w; vb += v * w; n++;
+    for (const p of this.produtos(ate)) {
+      const pct = this.variacaoMenor(de, ate, p.id);
+      if (pct === null) continue;
+      const agora = this.calcProduto(ate, p.id).menor * (p.qtd || 1);
+      va += agora / (1 + pct / 100); vb += agora; n++;
     }
     return n ? { pct: Math.round((vb / va - 1) * 1000) / 10, n } : null;
   }
@@ -804,10 +927,10 @@ export class Loja {
     const ant = this.meses().filter((m) => m < mes).pop();
     const naLista = new Set(this.produtos(lista).filter((p) => p.qtd).map((p) => p.id));
     const subiu = ant ? this.variacoes(ant, mes).filter((x) => naLista.has(x.p.id) && x.pct >= 8) : [];
-    const semPreco = [...naLista].filter((pid) => this.calcProduto(lista, pid).menor === null).length;
+    const semPreco = [...naLista].filter((pid) => this.calcProduto(lista, pid, undefined, { estimar: true }).menor === null).length;
     const r = this.sugerirRota(lista);
     const rota = r?.opcoes.find((o) => o.ids.length < r.usados && o.extra <= Math.max(3, r.ideal * 0.01)) || null;
-    return { subiu, semPreco, rota };
+    return { subiu, semPreco, rota, estranhos: this.estranhos(lista) };
   }
 
   // ---------- operações ----------
@@ -841,12 +964,36 @@ export class Loja {
     });
   }
 
+  // Lista para copiar as quantidades de um mês novo: a última compra de verdade = a mais recente dos 3 meses antes dele com
+  // pelo menos metade dos itens da maior (uma lista de teste com 3 itens não serve); a da dieta não conta. { mes, de, itens }
+  modeloDoMes(hoje) {
+    const maiores = this.meses().filter((m) => m < hoje).slice(-3).map((m) => this.listas(m).filter((l) => !this.ix.l.get(l)?.dieta)
+      .map((l) => ({ mes: hoje, de: l, itens: this.produtos(l).filter((p) => p.qtd).length })).reduce((a, b) => (b.itens > a.itens ? b : a)));
+    if (!maiores.length) return null;
+    const maior = Math.max(...maiores.map((x) => x.itens));
+    return maiores.filter((x) => x.itens >= maior / 2).at(-1);
+  }
+
+  mesParaComecar(hoje = mesDeData()) { return this.ix.mes.has(hoje) ? null : this.modeloDoMes(hoje); }
+
+  // Cria o mês de hoje: produtos e marcas do mês mais recente, quantidades da última compra de verdade
+  comecarMes(hoje = mesDeData()) {
+    const modelo = this.mesParaComecar(hoje);
+    if (!modelo) return () => {};
+    return this.lote(() => {
+      const ultimo = this.meses().filter((m) => m < hoje).pop();
+      // o mês mais recente pode ter sido criado do zero: aí os produtos vêm do mês da compra
+      this.criarMes(hoje, { de: this.produtos(ultimo).length * 2 < this.produtos(modelo.de).length ? mesDe(modelo.de) : ultimo });
+      this.repetirQuantidades(hoje, modelo.de);
+    });
+  }
+
   excluirMes(mes) {
     mes = mesDe(mes);
     return this.lote(() => {
       for (const k of [...this.recs.keys()]) {
         const [t, a] = k.split(':');
-        if (['mes', 'cm', 'p', 'r', 'k', 'l', 'q', 'oc'].includes(t) && mesDe(a) === mes) this.del(k);
+        if (['mes', 'cm', 'p', 'r', 'k', 'l', 'q', 'oc', 'po'].includes(t) && mesDe(a) === mes) this.del(k);
         if (t === 'nf' && mesDe(this.get(k)?.lista) === mes) this.del(k);
       }
     });
@@ -901,6 +1048,7 @@ export class Loja {
         if (m < mes || (m > mes && !futuros)) continue;
         if (!this.produto(m, pid)) continue;
         this.del(`p:${m}:${pid}`);
+        this.del(`po:${m}:${pid}`);
         for (const l of this.listas(m)) { this.del(`k:${l}:${pid}`); this.del(`q:${l}:${pid}`); }
         for (const mid of this.precosDoProduto(m, pid).keys()) this.del(`r:${m}:${pid}:${mid}`);
       }
@@ -928,6 +1076,29 @@ export class Loja {
     const novo = { ...atual, ...campos };
     if (novo.preco === null && !novo.marca && !novo.obs) return this.del(k);
     return this.set(k, novo);
+  }
+
+  // Último preço deste mercado nos 3 meses anteriores: { preco, marca, mes }. null se não tem ou se a marca de agora é de outro tamanho.
+  ultimoPreco(lista, pid, mid) {
+    const mes = mesDe(lista);
+    const n = (m) => Number(m.slice(0, 4)) * 12 + Number(m.slice(5));
+    const agora = this.preco(mes, pid, mid)?.marca;
+    for (const m of this.meses().reverse()) {
+      if (m >= mes || n(mes) - n(m) > 3) continue;
+      const r = this.preco(m, pid, mid);
+      if (typeof r?.preco !== 'number') continue;
+      const a = lerTamanho(agora || ''), b = lerTamanho(r.marca || '');
+      if (agora && r.marca && !(a && b ? a.base === b.base && a.qtd === b.qtd : norm(agora) === norm(r.marca))) return null;
+      return { preco: r.preco, marca: r.marca || '', mes: m };
+    }
+    return null;
+  }
+
+  // "Mesmo preço": confirma o último preço como pesquisado agora
+  repetirPreco(mes, pid, mid) {
+    const u = this.ultimoPreco(mes, pid, mid);
+    if (!u) return () => {};
+    return this.lote(() => this._setR(mes, pid, mid, { preco: u.preco, marca: this.preco(mes, pid, mid)?.marca || u.marca }));
   }
 
   setPreco(mes, pid, mid, preco) { this._setR(mes, pid, mid, { preco }); }
@@ -969,7 +1140,7 @@ export class Loja {
       for (const [k, r] of [...this.recs]) {
         if (r.v === null) continue;
         if (k.startsWith('r:') && k.endsWith(`:${id}`)) this.del(k);
-        else if (k.startsWith('k:') && r.v.merc === id) this.set(k, { ...r.v, merc: null });
+        else if (k.startsWith('k:') && (r.v.merc === id || r.v.comprou === id)) this.set(k, { ...r.v, merc: r.v.merc === id ? null : r.v.merc, comprou: null });
       }
       this.del(`m:${id}`);
     });
@@ -1001,14 +1172,22 @@ export class Loja {
 
   // ---------- modo compra ----------
   marcarCompra(mes, pid, ok) {
-    this.lote(() => { if (ok) this.congelarOrcado(mes); this.mesclar(`k:${mes}:${pid}`, { ok }); });
+    this.lote(() => {
+      if (ok) this.congelarOrcado(mes);
+      const p = ok ? this.produto(mes, pid) : null;
+      this.mesclar(`k:${mes}:${pid}`, { ok, comprou: p ? this._itemCompra(mes, p, this._ctxCompra(mes)).mid ?? null : null });
+    });
   }
-  escolherMercadoCompra(mes, pid, merc) { this.mesclar(`k:${mes}:${pid}`, { merc }); }
+  // o preço da gôndola é do mercado onde foi visto: trocar de mercado não leva o preço junto
+  escolherMercadoCompra(mes, pid, merc) {
+    const k = this.get(`k:${mes}:${pid}`) || {};
+    this.set(`k:${mes}:${pid}`, { ...k, ...(k.merc && k.merc !== merc ? SEM_GONDOLA : {}), merc, ...(k.ok ? { comprou: merc } : {}) });
+  }
   // Não achei o item neste mercado: tira o mercado só para este item
   naoAchei(mes, pid, mid) {
     const k = this.get(`k:${mes}:${pid}`) || {};
     const faltou = [...new Set([...(k.faltou || []), mid])];
-    this.set(`k:${mes}:${pid}`, { ...k, ok: false, faltou, merc: k.merc === mid ? null : k.merc ?? null });
+    this.set(`k:${mes}:${pid}`, { ...k, ...(k.merc === mid ? SEM_GONDOLA : {}), ok: false, comprou: null, faltou, merc: k.merc === mid ? null : k.merc ?? null });
   }
   voltarNaoAchei(mes, pid) { this.mesclar(`k:${mes}:${pid}`, { faltou: [] }); }
 
@@ -1023,7 +1202,7 @@ export class Loja {
       // guarda o preço pesquisado de antes, para mostrar a diferença mesmo depois de atualizar a pesquisa
       const antes = typeof k.estPreco === 'number' && k.merc === mid ? k.estPreco : this.preco(mes, pid, mid)?.preco ?? null;
       const outroTam = this.outroTamanho(mes, pid, mid, marca);
-      this.set(`k:${mes}:${pid}`, { ...k, ok: pegar || !!k.ok, merc: mid, pagoPreco: preco, pagoQtd: qtd, pagoMarca: marca?.trim() || null, outroTam,
+      this.set(`k:${mes}:${pid}`, { ...k, ok: pegar || !!k.ok, merc: mid, comprou: pegar || k.ok ? mid : null, pagoPreco: preco, pagoQtd: qtd, pagoMarca: marca?.trim() || null, outroTam,
         estPreco: antes, estMarca: k.atualizou && k.merc === mid && 'estMarca' in k ? k.estMarca : this.preco(mes, pid, mid)?.marca ?? '', atualizou: !!atualizarPesquisa });
       if (atualizarPesquisa && typeof preco === 'number') this.setPreco(mes, pid, mid, preco);
       if (atualizarPesquisa && marca?.trim() && marca.trim() !== this.preco(mes, pid, mid)?.marca) this.setMarca(mes, pid, mid, marca.trim());
@@ -1050,7 +1229,7 @@ export class Loja {
       const k = this.get(`k:${mes}:${pid}`) || {};
       if (k.atualizou && k.merc) this.setPreco(mes, pid, k.merc, typeof k.estPreco === 'number' ? k.estPreco : null);
       if (k.atualizou && k.merc && k.pagoMarca && typeof k.estMarca === 'string' && k.estMarca !== k.pagoMarca) this._setR(mes, pid, k.merc, { marca: k.estMarca });
-      this.set(`k:${mes}:${pid}`, { ...k, pagoPreco: null, pagoQtd: null, pagoMarca: null, outroTam: false, estPreco: null, atualizou: false });
+      this.set(`k:${mes}:${pid}`, { ...k, ...SEM_GONDOLA });
     });
   }
   setForaCompra(mes, mid, foraDaRota) {
@@ -1059,7 +1238,7 @@ export class Loja {
     this.set(`cm:${mes}`, { fora: [...fora] });
   }
   limparCompra(mes) {
-    return this.lote(() => { this.del(`oc:${mes}`); for (const [pid, k] of [...(this.ix.k.get(mes) || [])]) if (k.ok || k.faltou?.length || k.pagoPreco != null || k.pagoQtd != null) this.set(`k:${mes}:${pid}`, { ...k, ok: false, faltou: [], pagoPreco: null, pagoQtd: null, pagoMarca: null, outroTam: false, estPreco: null, atualizou: false }); });
+    return this.lote(() => { this.del(`oc:${mes}`); for (const [pid, k] of [...(this.ix.k.get(mes) || [])]) if (k.ok || k.faltou?.length || k.pagoPreco != null || k.pagoQtd != null) this.set(`k:${mes}:${pid}`, { ...k, ...SEM_GONDOLA, ok: false, comprou: null, faltou: [] }); });
   }
 
   // Gôndola cara: anota o preço visto (se quiser) e leva o item para outro mercado da rota
@@ -1068,7 +1247,7 @@ export class Loja {
       this.congelarOrcado(mes);
       if (atualizarPesquisa && typeof preco === 'number') this.setPreco(mes, pid, mid, preco);
       const k = this.get(`k:${mes}:${pid}`) || {};
-      this.set(`k:${mes}:${pid}`, { ...k, ok: false, merc: para, pagoPreco: null, pagoQtd: null, pagoMarca: null, outroTam: false, estPreco: null, atualizou: false });
+      this.set(`k:${mes}:${pid}`, { ...k, ...SEM_GONDOLA, ok: false, comprou: null, merc: para });
     });
   }
 
@@ -1289,7 +1468,7 @@ export class Loja {
         if (atualizarPesquisa) this.setPreco(lista, pid, mid, preco);
         if (!this.produto(lista, pid)?.qtd) continue; // fora da lista: só a pesquisa
         const k = this.get(`k:${lista}:${pid}`) || {};
-        this.set(`k:${lista}:${pid}`, { ...k, ok: true, merc: mid, notaPreco: preco, notaQtd: Math.round(x.qtd * 1000) / 1000, notaChave: nota.chave });
+        this.set(`k:${lista}:${pid}`, { ...k, ok: true, merc: mid, comprou: mid, notaPreco: preco, notaQtd: Math.round(x.qtd * 1000) / 1000, notaChave: nota.chave });
       }
     });
   }

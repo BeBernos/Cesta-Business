@@ -50,6 +50,8 @@ await aba(p, 'Compra'); await p.waitForTimeout(300);
 for (let i = 0; i < 4; i++) await p.locator('.marca-cx[aria-checked="false"]').first().click();
 await p.waitForTimeout(300);
 await foto(p, '03-compra');
+// a compra do mês toda marcada: o Histórico mostra o gasto
+await p.evaluate(() => { const l = __cesta.loja; l.lote(() => { for (const i of l.produtos(__cesta.mes)) if (i.qtd) l.marcarCompra(__cesta.mes, i.id, true); }); });
 await aba(p, 'Histórico'); await p.waitForTimeout(300);
 await foto(p, '04-historico');
 await aba(p, 'Mais'); await p.waitForTimeout(300);
@@ -128,7 +130,7 @@ const PAINEIS = {
   1: [['01-precos', ['Every product is a shelf tag', 'The cheapest price up front, price per kg below and a ribbon when stores were compared.'], ['Cada produto é uma etiqueta', 'O menor preço em destaque, o preço por kg embaixo e a fita quando os mercados foram comparados.']],
     ['02-produto', ['Prices in five stores', 'Price, brand and size per store; what\'s missing is easy to spot.'], ['Preços em cinco mercados', 'Preço, marca e tamanho por mercado; o que falta pesquisar salta aos olhos.']],
     ['03-compra', ['Shop with a swipe', 'Swipe right to the cart, left for "not here"; a progress ring per store.'], ['Compra com um gesto', 'Deslize para a direita para o carrinho e para a esquerda para "não achei"; um anel por mercado.']],
-    ['04-historico', ['The month in numbers', 'Savings this month and year, your basket\'s inflation and what changed the most.'], ['O mês em números', 'Economia no mês e no ano, a inflação do seu carrinho e o que mais mudou de preço.']]],
+    ['04-historico', ['The month in numbers', 'What was really spent, per store and category, your basket\'s inflation and what changed the most.'], ['O mês em números', 'O gasto de verdade por mercado e categoria, a inflação do seu carrinho e o que mais mudou de preço.']]],
   2: [['05-mais', ['Lists, receipts, sync', 'Extra lists, the receipt reader, the diet list and family sync in one place.'], ['Listas, notas, sincronização', 'Listas extras, a nota fiscal, a lista da dieta e a sincronização num lugar só.']],
     ['06-otimizar', ['Optimize the list', 'Duplicates, wrong categories, bigger packages that pay off — one tap each.'], ['Otimize a lista', 'Repetidos, categoria errada, embalagem maior que compensa — um toque em cada.']],
     ['00-novidades', ['Explains itself', 'A first-run tour and a what\'s-new sheet at every release.'], ['Se explica sozinho', 'Uma apresentação na primeira vez e as novidades a cada versão.']],
