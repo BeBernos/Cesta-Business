@@ -1,9 +1,10 @@
-// Histórico: a história do mês (economia, total, inflação do carrinho, o que mudou) e o preço de um produto
+// Histórico: a história do mês (gasto, inflação do carrinho, o que mudou) e o preço de um produto
 // ao longo dos meses, por mercado (etiquetas de cada mês, gráfico e tabela).
 
 import { app } from './ctx.js';
 import { h, fmtRS, fmtN, icone, precoEtq } from './ui.js';
 import { norm, nomeMes, mesDe } from './modelo.js';
+import { gastoDoMes, gastoPorOnde, fraseUmSo } from './fechamento.js';
 
 const CORES = ['#60a5fa', '#f472b6', '#fb923c', '#a78bfa', '#22d3ee', '#f87171', '#e879f9', '#facc15', '#94a3b8'];
 const SVG = 'http://www.w3.org/2000/svg';
@@ -57,16 +58,17 @@ export function telaHistorico(topo, tela) {
       const menores = hist.menores.slice(ini, fim + 1);
       const valid = menores.map((v, i) => [v, i]).filter(([v]) => v !== null);
       if (valid.length >= 2) {
-        const [a] = valid[valid.length - 2], [b] = valid[valid.length - 1];
-        const pct = ((b - a) / a) * 100;
+        const [, ia] = valid[valid.length - 2], [b, ib] = valid[valid.length - 1];
+        const pct = loja.variacaoMenor(rot[ia], rot[ib], escolhido);
         sec.append(h('p', { class: 'sub' }, 'Menor preço: ', h('b', { class: 'num' }, fmtRS(b)), ' · ',
-          h('span', { class: pct > 0.5 ? 'var-sobe' : pct < -0.5 ? 'var-desce' : '' }, pct ? icone(pct > 0 ? 'up' : 'down') : '= ', `${Math.abs(pct).toFixed(1).replace('.', ',')}% em relação ao mês anterior`)));
+          pct === null ? `não dá para comparar com ${nomeMes(rot[ia], true)} (outra embalagem ou preço a conferir)`
+            : h('span', { class: pct > 0.5 ? 'var-sobe' : pct < -0.5 ? 'var-desce' : '' }, pct ? icone(pct > 0 ? 'up' : 'down') : '= ', `${Math.abs(pct).toFixed(1).replace('.', ',')}% desde ${nomeMes(rot[ia], true)}, no mesmo tamanho`)));
       }
       // as etiquetas de cada mês (menor preço), a mais recente destacada
       sec.append(h('div', { class: 'etq-meses' }, rot.slice(-6).map((m, i, arr) => {
         const v = menores[rot.indexOf(m)];
-        const antes = i ? menores[rot.indexOf(arr[i - 1])] : null;
-        return h('div', { class: `mini-etq${i === arr.length - 1 ? ' atual' : ''}${i === arr.length - 1 && antes != null && v > antes ? ' subiu' : ''}` },
+        const ultimo = i === arr.length - 1;
+        return h('div', { class: `mini-etq${ultimo ? ' atual' : ''}${ultimo && i && loja.variacaoMenor(arr[i - 1], m, escolhido) > 0 ? ' subiu' : ''}` },
           h('small', { class: 'trilho' }, nomeMes(m, true)), precoEtq(v, { cifrao: false }));
       })));
       sec.append(graficoLinhas(rot.map((m) => nomeMes(m, true)), series),
@@ -81,42 +83,49 @@ export function telaHistorico(topo, tela) {
   }
 
   // ---- gasto por mês ----
-  // total do mês = soma das listas do mês
-  const totais = meses.map((m) => loja.listas(m).map((l) => loja.calcMes(l))
-    .reduce((t, c) => ({ m, totalGeral: t.totalGeral + c.totalGeral, comQtd: t.comQtd + c.comQtd }), { m, totalGeral: 0, comQtd: 0 }))
-    .filter((t) => t.totalGeral > 0);
-  const sec2 = h('div', { class: 'secao' }, h('h3', { class: 'trilho' }, 'Total do mês no menor preço'),
-    h('p', { class: 'sub' }, 'Quanto daria a compra de cada mês comprando cada item onde estava mais barato.'));
+  // mês com a compra marcada: o gasto de verdade; os outros: quanto daria no menor preço (soma das listas do mês)
+  const totais = meses.map((m) => {
+    const g = gastoDoMes(m);
+    return { m, gasto: g.fechado ? g.total : null, menor: loja.listas(m).reduce((t, l) => t + loja.calcMes(l).totalGeral, 0) };
+  }).filter((t) => t.gasto || t.menor);
+  const sec2 = h('div', { class: 'secao' }, h('h3', { class: 'trilho' }, 'Gasto por mês'),
+    h('p', { class: 'sub' }, 'Barra cheia: o que foi gasto. Barra clara: mês sem a compra marcada, quanto daria no menor preço.'));
   if (totais.length) {
-    sec2.append(graficoBarras(totais.map((t) => nomeMes(t.m, true)), totais.map((t) => t.totalGeral), totais.findIndex((t) => t.m === mesDe(app.mes))));
+    sec2.append(graficoBarras(totais.map((t) => nomeMes(t.m, true)), totais.map((t) => t.gasto ?? t.menor), totais.findIndex((t) => t.m === mesDe(app.mes)), totais.map((t) => t.gasto !== null)));
     sec2.append(h('div', { class: 'rolavel' }, h('table', { class: 'tabela num' },
-      h('thead', null, h('tr', null, h('th', null, 'Mês'), h('th', null, 'Itens'), h('th', null, 'Total'), h('th', null, 'Valor do mês'))),
+      h('thead', null, h('tr', null, h('th', null, 'Mês'), h('th', null, 'Gasto'), h('th', null, 'Menor preço'), h('th', null, 'Valor'))),
       h('tbody', null, totais.map((t) => {
         const v = loja.valorMes(t.m);
-        return h('tr', null, h('td', null, nomeMes(t.m)), h('td', null, String(t.comQtd)),
-          h('td', { class: v && t.totalGeral > v ? 'var-sobe' : '' }, fmtRS(t.totalGeral)), h('td', null, v ? fmtRS(v) : '—'));
+        return h('tr', null, h('td', null, nomeMes(t.m, true)), h('td', { class: v && t.gasto > v ? 'var-sobe' : '' }, t.gasto === null ? '—' : fmtRS(t.gasto)),
+          h('td', null, t.menor ? fmtRS(t.menor) : '—'), h('td', null, v ? fmtRS(v) : '—'));
       })))));
   } else sec2.append(h('p', { class: 'sub' }, 'Ainda não há meses com preços e quantidades.'));
   tela.append(sec2);
 }
 
-// A história: quanto economizaram, o total por mês, a inflação do carrinho e o que mais mudou
+// A história: quanto gastaram e onde, a inflação do carrinho e o que mais mudou
 function historia(tela, meses) {
   const { loja } = app;
   const atual = mesDe(app.mes);
   const anteriores = meses.filter((m) => m < atual);
-  const eco = loja.economiaMes(atual);
-  const ano = meses.filter((m) => m.slice(0, 4) === atual.slice(0, 4) && m <= atual).reduce((s, m) => s + loja.economiaMes(m), 0);
+  const g = gastoDoMes(atual);
+  const nomeAtual = nomeMes(atual).split(' ')[0].toLowerCase();
+  const v = loja.valorMes(atual);
+  const umSo = fraseUmSo(loja.umMercadoSo(loja.listas(atual), { comprados: g.comprados > 0 }));
   const blocos = [h('section', { class: 'etq-mes' },
-    h('div', { class: 'etq-mes-val' }, h('div', { class: 'etq-mes-valor' }, precoEtq(eco)),
-      h('span', { class: 'de-valor' }, `economia em ${nomeMes(atual).split(' ')[0].toLowerCase()}`)),
-    h('div', { class: 'etq-mes-linha' }, h('span', null, 'no mais barato × média dos outros mercados'), h('span', null, `No ano `, h('b', { class: 'num verde' }, fmtRS(ano)))))];
+    h('div', { class: 'etq-mes-val' }, h('div', { class: 'etq-mes-valor' }, precoEtq(g.comprados ? g.total : loja.orcamentoMes(atual).planejado)),
+      h('span', { class: 'de-valor' }, g.comprados ? `gasto em ${nomeAtual}` : `planejado para ${nomeAtual}`)),
+    g.comprados ? h('div', { class: 'etq-mes-linha' }, h('span', null, `${g.comprados} de ${g.comprados + g.faltaram.length} itens comprados`),
+      v ? h('span', null, `valor do mês `, h('b', { class: 'num' }, fmtRS(v))) : null) : null,
+    umSo ? h('div', { class: 'etq-mes-linha' }, umSo) : null,
+    g.semPreco.length ? h('div', { class: 'etq-mes-linha' }, h('span', null, `${g.semPreco.length} ${g.semPreco.length === 1 ? 'item comprado' : 'itens comprados'} sem preço: anote em Compra, “Fechar a compra”.`)) : null)];
+  if (g.porMercado.length) blocos.push(...gastoPorOnde(g));
   const base = anteriores.slice(-3)[0];
   const inf = base ? loja.inflacao(base, atual) : null;
   if (inf) {
     blocos.push(h('div', { class: 'faixa-hist' }, h('span', { class: 'trilho' }, 'Inflação do carrinho de vocês'),
       h('b', { class: `num ${inf.pct > 0 ? 'var-sobe' : 'var-desce'}` }, `${inf.pct > 0 ? '+' : ''}${fmtN(inf.pct).replace(/0$/, '')}%`)),
-      h('p', { class: 'sub hist-sub' }, `Os mesmos ${inf.n} produtos, ${nomeMes(base).split(' ')[0].toLowerCase()} → ${nomeMes(atual).split(' ')[0].toLowerCase()}, no menor preço de cada mês.`));
+      h('p', { class: 'sub hist-sub' }, `Os mesmos ${inf.n} produtos, por kg, litro ou unidade, ${nomeMes(base).split(' ')[0].toLowerCase()} → ${nomeMes(atual).split(' ')[0].toLowerCase()}, no menor preço de cada mês.`));
   }
   const ant = anteriores.at(-1);
   if (ant) {
@@ -169,7 +178,7 @@ function passoRedondo(v) {
   return [1, 2, 2.5, 5, 10].map((k) => k * p).find((x) => x >= v);
 }
 
-function graficoBarras(rotulos, valores, destaque = -1) {
+function graficoBarras(rotulos, valores, destaque, cheias) {
   const W = 360, H = 200, L = 52, R = 10, T = 18, B = 26;
   const passoY = passoRedondo(Math.max(...valores) / 4);
   const max = passoY * Math.ceil((Math.max(...valores) * 1.08) / passoY);
@@ -184,7 +193,7 @@ function graficoBarras(rotulos, valores, destaque = -1) {
   valores.forEach((v, i) => {
     const cx = L + passo * i + passo / 2;
     const atual = i === destaque;
-    svg.append(s('rect', { x: cx - bw / 2, y: y(v), width: bw, height: y(0) - y(v), rx: 6, fill: 'var(--petroleo)', 'fill-opacity': destaque < 0 || atual ? 1 : 0.4 }, s('title', {}, `${rotulos[i]}: ${fmtRS(v)}`)),
+    svg.append(s('rect', { x: cx - bw / 2, y: y(v), width: bw, height: y(0) - y(v), rx: 6, fill: 'var(--petroleo)', 'fill-opacity': cheias[i] ? 1 : 0.35 }, s('title', {}, `${rotulos[i]}: ${fmtRS(v)}`)),
       s('text', { x: cx, y: H - 8, 'text-anchor': 'middle', style: atual ? 'fill: var(--texto); font-weight: 750' : '' }, rotulos[i]),
       s('text', { x: cx, y: y(v) - 5, 'text-anchor': 'middle', style: 'fill: var(--texto); font-weight: 700; font-size: 10px' }, Math.round(v)));
   });

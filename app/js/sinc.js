@@ -52,6 +52,7 @@ export function criarSinc(loja, { aoMudar = () => {}, salvarAgora = async () => 
       headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}), ...extra },
       body: corpo ? JSON.stringify(corpo) : undefined,
       cache: 'no-store',
+      signal: AbortSignal.timeout(30000), // sinal fraco: desiste e tenta de novo, em vez de ficar em "Sincronizando"
     });
     const tipo = r.headers.get('content-type') || '';
     if (r.status === 404 || !tipo.includes('json')) { const e = new Error('indisponivel'); e.codigo = 'indisponivel'; throw e; }
@@ -83,7 +84,7 @@ export function criarSinc(loja, { aoMudar = () => {}, salvarAgora = async () => 
       await banco.gravar([], { pendentes: [...s.pendentes], seq: s.seq, sinc: { token: s.token, ultima: s.ultima } });
       muda('ok');
     } catch (e) {
-      muda(e.codigo === 'senha' ? 'senha' : e.codigo === 'indisponivel' ? 'indisponivel' : navigator.onLine ? 'erro' : 'offline', { erro: e.message });
+      muda(e.codigo === 'senha' ? 'senha' : e.codigo === 'indisponivel' ? 'indisponivel' : navigator.onLine && e.name !== 'TimeoutError' ? 'erro' : 'offline', { erro: e.message });
     } finally {
       rodando = false;
       if (denovo) { denovo = false; agendar(500); }

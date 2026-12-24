@@ -6,6 +6,47 @@ import { h, folha } from './ui.js';
 
 export const NOVIDADES = [
   {
+    versao: '1.18.0', titulo: 'Preços da internet e dados mais protegidos',
+    itens: [
+      ['🌐', 'Preços da internet', 'O Claude pode mandar para cá os preços que achar nos sites. Eles aparecem na aba Preços para vocês conferirem e só valem, como mercado “Online”, depois do “Usar”.'],
+      ['🛟', 'Cópia no servidor', 'Toda semana o servidor guarda uma cópia da lista e dos preços, e ficam as 8 últimas. Para voltar a uma delas: Mais → Cópias.'],
+      ['🔒', 'Senha protegida', 'Depois de 10 senhas erradas seguidas, é preciso esperar 15 minutos para tentar de novo.'],
+    ],
+  },
+  {
+    versao: '1.17.0', titulo: 'Quanto gastamos de verdade',
+    itens: [
+      ['🧾', 'Fechar a compra', 'Na aba Compra, o botão “Fechar a compra” mostra o gasto de verdade por mercado e por categoria, compara com o planejado e deixa anotar o preço do que foi comprado sem preço. O Histórico guarda o gasto mês a mês.'],
+      ['📋', 'A lista primeiro', 'A aba Preços abre só com o que vocês vão comprar. Os outros produtos ficam no botão “Ver os outros”, no fim da lista. A busca continua procurando em todos.'],
+      ['⚠️', 'Preço estranho', 'Se um preço foge muito dos outros mercados ou do último mês, o app pede para conferir. Se estiver certo, toque em “Está certo”.'],
+      ['⚖️', 'Comparação honesta', 'No lugar da antiga “economia”, agora aparece quanto a compra repartida custa a menos (ou a mais) que comprar tudo num mercado só.'],
+    ],
+  },
+  {
+    versao: '1.16.0', titulo: 'O mês novo já começa pronto',
+    itens: [
+      ['📅', 'Mês novo com um toque', 'Quando o mês vira, a aba Preços oferece criar a lista nova com as quantidades da última compra de verdade. Listas pequenas, de teste, não servem de modelo.'],
+      ['🔎', 'Preço do mês passado em cinza', 'Produto que ainda não foi pesquisado mostra o último preço, em cinza. Assim a lista já nasce com total e rota. O preço de verdade aparece quando vocês pesquisarem.'],
+      ['✅', 'Botão “Mesmo preço”', 'Abriu o site do mercado e o preço não mudou? Toque em “Mesmo preço” em vez de digitar. Na planilha do computador, tecle = no campo vazio.'],
+    ],
+  },
+  {
+    versao: '1.15.0', titulo: 'Contas certas na compra e no histórico',
+    itens: [
+      ['🛒', 'O comprado fica onde foi comprado', 'Ao sair de um mercado e tirá-lo da rota, o que já está no carrinho continua nele, com o preço certo. Antes, esses itens pulavam para outro mercado. As compras antigas também são corrigidas.'],
+      ['📏', 'Comparação no mesmo tamanho', 'No Histórico, “o que mais mudou”, a inflação do carrinho e a economia agora comparam por kg, litro ou unidade. Trocar o pote de 200 g pelo de 400 g não aparece mais como “subiu 115%”.'],
+      ['📶', 'Abre com sinal fraco', 'Dentro do mercado, com internet ruim, o app abre em poucos segundos com o que está no celular.'],
+      ['🧭', 'Rota sugerida mais útil', 'Um item que só um mercado tem não esconde mais a sugestão: ela aparece e diz o que falta naquela rota.'],
+      ['🏷️', 'Marca e tamanho inteiros', 'No celular, o campo da marca ficou mais largo. No computador, o menor preço e o total aparecem logo depois da quantidade.'],
+    ],
+  },
+  {
+    versao: '1.14.3', titulo: 'O Claude lê a lista de compras',
+    itens: [
+      ['🛒', 'Lista de compras no conector do Claude', 'Com o conector do Claude ligado (Mais → Ideias), o Claude agora também consegue ler a lista de compras: o que falta comprar, quantidade, marca e o menor preço que vocês pesquisaram. Serve para ele comparar com mercados online. Ele só lê: não muda, não apaga e não marca nada.'],
+    ],
+  },
+  {
     versao: '1.14.2', titulo: 'Ideias de vocês, feitas',
     itens: [
       ['🏷️', 'Outro tamanho na gôndola', 'No Modo compra, ao anotar o preço da gôndola dá para escrever a marca/tamanho da prateleira. Se for outro tamanho (2 L em vez de 1 L), o preço fica só nessa compra: não troca o preço pesquisado e não aparece como “mais caro” ou “mais barato” que o orçado.'],

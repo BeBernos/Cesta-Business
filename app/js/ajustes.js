@@ -176,12 +176,12 @@ export function criarMes(modoInicial = 'copiar') {
     h('label', null, 'Copiar a lista de', selDe),
     h('label', { class: 'check' }, chkMarca, 'Trazer marca/tamanho de cada mercado'),
     h('label', { class: 'check' }, chkQtd, 'Trazer também as quantidades'),
-    h('p', { class: 'sub', style: { margin: 0 } }, 'Preços e observações começam em branco.'));
+    h('p', { class: 'sub', style: { margin: 0 } }, 'Os preços do último mês aparecem em cinza, como estimativa, até vocês pesquisarem.'));
   const blocoZero = h('p', { class: 'sub', style: { margin: 0 } }, 'O mês começa sem nenhum produto. Os mercados e as categorias continuam os mesmos. Inclua os produtos pelo botão ＋.');
   const opcao = (id, ic, titulo, sub) => h('button', { class: 'opcao', dataset: { modo: id }, onclick: () => { modo = id; pintar(); } },
     h('span', { class: 'ic' }, ic), h('span', { class: 'tx' }, h('b', null, titulo), h('small', null, sub)));
   const escolhas = h('div', { class: 'opcoes' },
-    meses.length ? opcao('copiar', '📋', 'Copiar um mês', 'Mesmos produtos, preços em branco') : null,
+    meses.length ? opcao('copiar', '📋', 'Copiar um mês', 'Mesmos produtos, com o último preço como estimativa') : null,
     opcao('zero', '✨', 'Começar do zero', 'Lista vazia'));
   const btnCriar = h('button', { class: 'btn prim' }, 'Criar mês');
   function pintar() {
@@ -196,7 +196,7 @@ export function criarMes(modoInicial = 'copiar') {
     app.irMes(novo);
     app.irAba('precos');
     const n = loja.produtos(novo).length;
-    toast(modo === 'copiar' ? `${nomeMes(novo)} criado com ${n} produtos. Preços em branco.` : `${nomeMes(novo)} criado, vazio. Toque em ＋ para incluir produtos.`);
+    toast(modo === 'copiar' ? `${nomeMes(novo)} criado com ${n} produtos.` : `${nomeMes(novo)} criado, vazio. Toque em ＋ para incluir produtos.`);
   });
   const f = folha([
     h('h2', null, 'Criar novo mês'),
@@ -479,6 +479,8 @@ export async function exportarExcel() {
 }
 
 // ---------- cópias de segurança ----------
+const dataHora = (t) => new Date(t).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+
 function secaoCopias() {
   const lista = h('div', { class: 'lista-ed' }, h('p', { class: 'sub' }, 'Carregando…'));
   banco.copias().then((cs) => {
@@ -488,13 +490,20 @@ function secaoCopias() {
         h('button', { class: 'btn-ic', 'aria-label': 'Baixar esta cópia', onclick: async () => { const x = await banco.copia(c.id); baixarJson(x.recs, x.quando); } }, '⤓')])) :
       [h('p', { class: 'sub' }, 'Nenhuma cópia ainda.')]));
   });
+  const nuvem = h('div', { class: 'lista-ed copias-nuvem' });
+  if (app.sinc.s.token) {
+    app.sinc.chamar('copias').then(({ copias }) => nuvem.replaceChildren(h('h4', null, 'No servidor (uma por semana)'), ...(copias.length ? copias.map((c) => linhaEd(
+      h('b', null, dataHora(c.quando)), `${c.registros} registros`, [h('button', { class: 'btn pequeno', onclick: () => restaurarDaNuvem(c) }, 'Restaurar')])) :
+      [h('p', { class: 'sub' }, 'A primeira cópia sai na próxima sincronização.')])))
+      .catch(() => nuvem.replaceChildren(h('p', { class: 'sub' }, 'Sem conexão para ver as cópias do servidor.')));
+  }
   return h('div', { class: 'secao' },
     h('h3', null, icone('shield'), 'Cópias de segurança'),
-    h('p', { class: 'sub' }, 'Automáticas: uma por dia e antes de importar, restaurar ou apagar algo. Ficam neste celular — baixe uma de vez em quando para guardar fora dele.'),
+    h('p', { class: 'sub' }, 'Automáticas: uma por dia e antes de importar, restaurar ou apagar algo. Ficam neste celular. Com a sincronização ligada, o servidor também guarda uma por semana.'),
     h('div', { class: 'grade2', style: { marginBottom: '10px' } },
       h('button', { class: 'btn', onclick: async () => { await app.copiaSeguranca('Feita por você', false); app.render(); toast('Cópia feita.'); } }, icone('shield'), 'Fazer agora'),
       h('button', { class: 'btn', onclick: () => baixarJson(app.loja.todos(), Date.now()) }, '⤓ Baixar (.json)')),
-    lista,
+    lista, nuvem,
     h('button', { class: 'btn fantasma bloco', style: { marginTop: '8px' }, onclick: restaurarArquivo }, icone('folder'), 'Restaurar de um arquivo .json'));
 }
 
@@ -506,10 +515,15 @@ function baixarJson(recs, quando) {
 }
 
 async function restaurarCopia(c) {
-  const quando = new Date(c.quando).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
-  if (!(await confirmar('Restaurar esta cópia?', `Tudo volta a ser como estava em ${quando}. Antes, é feita uma cópia do estado atual (dá para voltar).`, 'Restaurar'))) return;
+  if (!(await confirmar('Restaurar esta cópia?', `Tudo volta a ser como estava em ${dataHora(c.quando)}. Antes, é feita uma cópia do estado atual (dá para voltar).`, 'Restaurar'))) return;
   const x = await banco.copia(c.id);
   await restaurar(x.recs);
+}
+
+async function restaurarDaNuvem(c) {
+  if (!(await confirmar('Restaurar a cópia do servidor?', `Tudo volta a ser como estava em ${dataHora(c.quando)}, em todos os celulares. Antes, é feita uma cópia do estado atual (dá para voltar).`, 'Restaurar'))) return;
+  try { await restaurar((await app.sinc.chamar(`copias?quando=${c.quando}`)).recs); }
+  catch { toast('Não consegui baixar a cópia. Tente com internet.'); }
 }
 
 async function restaurarArquivo() {
@@ -636,7 +650,7 @@ function blocoConector() {
     catch (e) { toast(e.codigo === 'senha' ? 'Senha da família incorreta.' : 'Sem conexão com o servidor. Tente com internet.'); return false; }
   };
   caixa.append(titulo,
-    h('p', { class: 'sub' }, 'Com ele, o Claude lê estas ideias e problemas direto do servidor e marca aqui o que já foi feito. Só precisa fazer uma vez, num celular só.'),
+    h('p', { class: 'sub' }, 'Com ele, o Claude lê estas ideias e problemas direto do servidor e marca aqui o que já foi feito. Também lê a lista de compras (sem mudar nada) para comparar preços em mercados online. Só precisa fazer uma vez, num celular só.'),
     h('ol', { class: 'sub', style: { paddingLeft: '18px', lineHeight: 1.6 } },
       h('li', null, 'Toque em “Gerar endereço” e copie.'),
       h('li', null, 'No claude.ai: Configurações → Conectores → Adicionar conector personalizado → nome “Cesta” → cole o endereço.'),
@@ -647,7 +661,7 @@ function blocoConector() {
         try { await navigator.clipboard.writeText(conector.url); toast('Endereço copiado.'); }
         catch { pedirTexto({ titulo: 'Copie o endereço', rotulo: 'Selecione e copie', valor: conector.url, botao: 'Fechar' }); }
       } }, icone('list'), 'Copiar endereço'),
-      h('small', null, 'Aparece só agora. Quem tiver este endereço lê e responde os feedbacks: não compartilhe.')) : null,
+      h('small', null, 'Aparece só agora. Quem tiver este endereço lê a lista de compras e lê e responde os feedbacks: não compartilhe.')) : null,
     h('button', { class: 'btn prim bloco', onclick: async () => {
       if (conector.ligado && !(await confirmar('Gerar endereço novo?', 'O endereço antigo para de funcionar: troque-o no claude.ai.', 'Gerar'))) return;
       pedir({});

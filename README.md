@@ -20,10 +20,10 @@ where each item is cheapest and the best route of stores to visit, turns into a 
 electronic receipt afterwards to check what was really charged.**
 
 It was built for the person who does the family's shopping and has been used every month since October 2026, replacing a
-spreadsheet with one tab per month. Eighteen releases later it also prices the family's diet for the nutrition app (Mesa) and hands the family's feedback
+spreadsheet with one tab per month. Twenty-two releases later it also prices the family's diet for the nutrition app (Mesa) and hands the family's feedback
 straight to Claude through its own connector.
 
-**At a glance:** 18 releases · used monthly since Oct 2026 · 5 stores × 147 products · 0 dependencies · works fully offline
+**At a glance:** 22 releases · used monthly since Oct 2026 · 5 stores × 147 products · 0 dependencies · works fully offline
 
 > The live demo opens with the ready-made list of 147 products and three months of **fictitious prices** in five stores,
 > generated in your browser. It works offline; nothing leaves your browser.
@@ -41,7 +41,9 @@ straight to Claude through its own connector.
 - **Shopping** — a checklist per store, a suggested route, a monthly budget, the shelf price with an alert when it's ≥10%
   above plan and cheaper elsewhere, shared between phones.
 - **After paying** — the NFC-e receipt linked to products, store codes learned, overcharges and missing items flagged.
-- **History** — savings this month and this year, the family basket's inflation and the products whose price moved the most.
+- **History** — what was really spent per store and category, how that compares with buying everything in one store, the family basket's inflation and the products whose price moved the most.
+- **Next month** — a new month starts with one tap from the last real shop, with last month's prices as an estimate until someone confirms them; prices that look mistyped are flagged.
+- **Online prices** — Claude can send prices found on the web; they only count after the family confirms them.
 - **Spreadsheet** — imports and exports the family's original Excel format; on a computer the price screen becomes a grid.
 
 ## How it works
@@ -61,7 +63,7 @@ Cloudflare Durable Object per family — that applies exactly the same merge rul
 
 **Integrations** — Through the Durable Object, Cesta pulls the diet's shopping list from the nutrition app (Mesa), converts grams and millilitres into packages by brand size, and sends back the price per gram/ml/unit so Mesa can show the diet's cost.
 
-**Claude connector** — The Worker also speaks MCP (Streamable HTTP) at a secret address: Claude reads the ideas and bug reports the family sends from the app and, once a change ships, marks them as done with a short reply that shows up on the phones at the next sync.
+**Claude connector** — The Worker also speaks MCP (Streamable HTTP) at a secret address: Claude reads the ideas and bug reports the family sends from the app and, once a change ships, marks them as done with a short reply that shows up on the phones at the next sync. It also reads the shopping list and proposes online prices, which stay as proposals until the family confirms them.
 
 **Design** — The "shelf tag" look was chosen by the family among three design options: every product is a supermarket price tag (cheapest price large, cents raised, price per kg below), colour always carries meaning (green = cheapest, purple = quantity, amber = where you type a price), single-stroke SVG icons, a local variable font (Archivo), and gestures in the store — swipe right to the cart, left for "not here".
 
@@ -82,7 +84,7 @@ Cloudflare Durable Object per family — that applies exactly the same merge rul
 ## Security
 
 Sync is protected by a family password that never leaves the phone: the app sends a SHA-256 token and the server keeps only
-a hash of it. Receipt parsing discards personal identifiers (tax ID, name, membership number). Links are accepted only from
+a hash of it. Ten wrong passwords lock that address for 15 minutes, and the server keeps eight weekly copies. Receipt parsing discards personal identifiers (tax ID, name, membership number). Links are accepted only from
 `https://*.gov.br`. The Claude connector lives at a random 48-character address that the server keeps only as a hash.
 Details in [SECURITY.md](SECURITY.md).
 
@@ -93,7 +95,7 @@ Details in [SECURITY.md](SECURITY.md).
 - **Receipt reader** tested against a real (anonymised) NFC-e, including codes, quantities, discounts and store mapping.
 - **Learning without AI** — product/receipt linking and category suggestions learn from what the family does, with rules
   that never guess when there's a tie.
-- **47 model and connector tests** plus a Playwright end-to-end run of the whole app: two phones, offline mode, receipts, the spreadsheet,
+- **82 model, connector and server tests** plus a Playwright end-to-end run of the whole app: two phones, offline mode, receipts, the spreadsheet,
   and the integration with the nutrition app with both Workers running locally.
 
 ## Tech stack

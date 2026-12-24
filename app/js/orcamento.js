@@ -44,6 +44,7 @@ export function cartao(o, { compra = false } = {}) {
       `${o.pagos} ${o.pagos === 1 ? 'item' : 'itens'} com preço real (gôndola ou nota): ${o.difCaixa === 0 ? 'igual ao orçado' : `${o.difCaixa > 0 ? '+' : '−'}${fmtRS(Math.abs(o.difCaixa))} em relação ao orçado`}.`) : null,
     o.foraLista ? h('p', { class: 'orc-nota' }, `🧾 Inclui ${fmtRS(o.foraLista)} de itens da nota fiscal que estavam fora da lista.`) : null,
     o.semPreco ? h('p', { class: 'orc-nota' }, `${o.semPreco} ${o.semPreco === 1 ? 'item sem preço não entra' : 'itens sem preço não entram'} na conta — o total real pode ser maior.`) : null,
+    o.estimados ? h('p', { class: 'orc-nota' }, `${o.estimados} ${o.estimados === 1 ? 'item usa' : 'itens usam'} o preço do mês passado, até vocês conferirem.`) : null,
     o.estado === 'passou' && !compra ? h('div', { class: 'orc-cortar' },
       h('p', null, `Para caber, tire ou diminua itens que somem ${fmtRS(-o.sobra)}. Os que mais pesam:`),
       h('div', { class: 'lista-ed' }, o.maiores.map((i) => h('div', { class: 'item-ed' },

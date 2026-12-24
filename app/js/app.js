@@ -18,7 +18,7 @@ import { abrirOtimizar } from './assistente.js';
 import { DEMO, prepararDemo, seloDemo } from './demo.js';
 import { cartoes as cartoesOrcamento, barra as barraOrcamento, frase as fraseOrcamento, abrirValor } from './orcamento.js';
 
-app.versao = '1.14.2';
+app.versao = '1.18.0';
 
 // ---------- preferências deste celular ----------
 function lerPrefs() { try { return JSON.parse(localStorage.getItem('cesta.prefs')) || {}; } catch { return {}; } }
@@ -172,12 +172,12 @@ function pintarRodape() {
     const o = loja.orcamento(app.mes);
     avisarSePassou(o);
     // Com mercados fora da rota ou itens "não achei", o total da compra difere do menor preço geral
-    const comRota = Math.abs(o.planejado - c.totalGeral) > 0.005;
+    const comRota = o.estimados > 0 || Math.abs(o.planejado - c.totalGeral) > 0.005;
     filhos.push(
       h('button', { id: 'fab', 'aria-label': 'Incluir produto', onclick: () => novoProduto() }, icone('plus')),
       h('button', { class: `faixa-total orc-${o.estado}`, onclick: abrirTotais },
         o.estado !== 'sem' ? barraOrcamento(o) : null,
-        h('div', null, h('div', { class: 'rot' }, comRota ? 'TOTAL DA COMPRA · sua rota' : 'TOTAL GERAL · no menor preço'),
+        h('div', null, h('div', { class: 'rot' }, o.estimados ? 'TOTAL ESTIMADO' : comRota ? 'TOTAL DA COMPRA · sua rota' : 'TOTAL GERAL · no menor preço'),
           h('div', { class: 'val num' }, fmtRS(comRota ? o.planejado : c.totalGeral))),
         o.estado === 'sem'
           ? h('div', { class: 'mais' }, `${c.comQtd} ${c.comQtd === 1 ? 'item' : 'itens'} p/ comprar`, h('br'), h('span', { class: 'definir' }, icone('card'), 'Definir valor do mês'))
